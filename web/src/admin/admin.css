@@ -1,0 +1,403 @@
+/* Host Admin Console layout styles, strictly scoped inside `.eu-shell`.
+ * Never imported by web/src/client/ — loaded exclusively via admin.html.
+ */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+}
+
+.eu-shell .ha-console {
+  width: 100%;
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 18px 20px 36px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* Header bar */
+.eu-shell .ha-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  padding: 14px 16px;
+  border: 2px solid var(--eu-border);
+  background: var(--eu-surface);
+}
+
+.eu-shell[data-fui] .ha-header {
+  border: 1px solid var(--fx-line);
+  background: var(--fx-card);
+}
+
+.eu-shell .ha-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.eu-shell .ha-brand-jp {
+  display: inline-block;
+  font: 800 22px/1 var(--eva-mincho), serif;
+  color: var(--eu-accent);
+  transform: scaleX(0.78);
+  transform-origin: left center;
+  white-space: nowrap;
+}
+
+.eu-shell .ha-brand-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.eu-shell .ha-brand-title {
+  margin: 0;
+  font: 700 20px/1 var(--eva-telop), sans-serif;
+  letter-spacing: 0.08em;
+  color: var(--eu-ink);
+  text-transform: uppercase;
+  overflow-wrap: anywhere;
+}
+
+.eu-shell .ha-brand-sub {
+  font: 400 11.5px/1.3 var(--eva-mono), monospace;
+  color: var(--eu-muted);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.eu-shell .ha-client-link {
+  color: var(--eu-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
+}
+
+.eu-shell .ha-header-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+/* Top live telemetry strip */
+.eu-shell .ha-kpi-strip {
+  width: 100%;
+  border: 2px solid var(--eu-border);
+  background: var(--eu-surface);
+}
+
+.eu-shell[data-fui] .ha-kpi-strip {
+  border: 1px solid var(--fx-line);
+  background: var(--fx-card);
+}
+
+.eu-shell .ha-kpi-strip .eu-sync-readouts {
+  border-bottom: 0;
+}
+
+.eu-shell .ha-kpi-strip .eu-sync-ro-v {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.eu-shell .ha-kpi-strip .eu-sync-ro-v b {
+  font-size: clamp(24px, 2.8vw, 38px);
+  line-height: 1.02;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+/* Tab container & panel spacing */
+.eu-shell .ha-tabs {
+  width: 100%;
+}
+
+.eu-shell .ha-tab-badge {
+  margin-left: 6px;
+  padding: 1px 5px;
+  border: 1px solid currentColor;
+  font: 400 10.5px/1.1 var(--eva-mono), monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.eu-shell .ha-panel-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.eu-shell .ha-card {
+  border: 1.5px solid var(--eu-border);
+  background: var(--eu-surface);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.eu-shell[data-fui] .ha-card {
+  border: 1px solid var(--fx-line);
+  background: var(--fx-card);
+}
+
+.eu-shell .ha-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--eu-border-soft);
+}
+
+.eu-shell .ha-section-title {
+  margin: 0;
+  font: 700 16px/1.1 var(--eva-telop), sans-serif;
+  letter-spacing: 0.08em;
+  color: var(--eu-accent);
+  text-transform: uppercase;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.eu-shell .ha-section-jp {
+  font: 800 12px/1 var(--eva-mincho), serif;
+  color: var(--eu-muted);
+}
+
+/* Forms */
+.eu-shell .ha-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: 12px;
+}
+
+.eu-shell .ha-form-full {
+  grid-column: 1 / -1;
+}
+
+.eu-shell .ha-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.eu-shell .ha-btn-sm {
+  padding: 5px 9px;
+  font-size: 11.5px;
+  border-width: 1.5px;
+}
+
+.eu-shell .ha-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.eu-shell .ha-inline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Table cell safety for long paths/filenames & high-digit numbers */
+.eu-shell .ha-cell-wrap {
+  max-width: 420px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.eu-shell .ha-cell-num {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.eu-shell .ha-cell-actions {
+  white-space: nowrap;
+}
+
+.eu-shell .ha-empty {
+  padding: 24px 16px;
+  text-align: center;
+  font: 400 12.5px/1.5 var(--eva-mono), monospace;
+  color: var(--eu-muted);
+  border: 1px dashed var(--eu-border-soft);
+}
+
+.eu-shell .ha-feedback {
+  font: 400 12px/1.4 var(--eva-mono), monospace;
+  color: var(--eu-mint);
+}
+
+.eu-shell .ha-feedback-err {
+  font: 400 12px/1.4 var(--eva-mono), monospace;
+  color: var(--eu-alert);
+}
+
+.eu-shell .eu-alert-jp {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* Milestone 4 Security & Transport Console Controls */
+.eu-shell .ha-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.eu-shell .ha-mode-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.eu-shell .ha-code-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1.5px solid var(--eu-border);
+  background: var(--eu-bg);
+}
+
+.eu-shell .ha-code-value {
+  font: 700 clamp(18px, 2.2vw, 24px) / 1.1 var(--eva-mono), monospace;
+  letter-spacing: 0.14em;
+  color: var(--eu-accent);
+  overflow-wrap: anywhere;
+}
+
+.eu-shell .ha-url-value {
+  font: 600 13px / 1.35 var(--eva-mono), monospace;
+  color: var(--eu-accent);
+  overflow-wrap: anywhere;
+}
+
+.eu-shell .ha-countdown-compact {
+  max-width: 100%;
+}
+
+.eu-shell .ha-cd-body {
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.eu-shell .ha-cd-body .eu-cd-head {
+  flex-wrap: wrap;
+}
+
+.eu-shell .ha-cd-body .eu-cd-jp {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.eu-shell .ha-cd-svg {
+  height: 78px;
+}
+
+.eu-shell .ha-cd-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px 12px;
+  font: 400 10.5px / 1.3 var(--eva-mono), monospace;
+  color: var(--cd-col);
+  letter-spacing: 0.06em;
+}
+
+.eu-shell .ha-readonly-value {
+  padding: 8px 10px;
+  border: 1px dashed var(--eu-border-soft);
+  background: var(--eu-bg);
+  font: 400 12px / 1.4 var(--eva-mono), monospace;
+  color: var(--eu-muted);
+  overflow-wrap: anywhere;
+}
+
+.eu-shell .ha-kv-list {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.eu-shell .ha-kv-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--eu-border-soft);
+  font: 400 12px / 1.4 var(--eva-mono), monospace;
+}
+
+.eu-shell .ha-kv-row dt {
+  color: var(--eu-muted);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+.eu-shell .ha-kv-row dd {
+  margin: 0;
+  color: var(--eu-ink);
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+
+.eu-shell .ha-funnel-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--eu-border-soft);
+  background: var(--eu-bg);
+  font: 400 11.5px / 1.45 var(--eva-mono), monospace;
+  color: var(--eu-muted);
+}
+
+@media (max-width: 900px) {
+  .eu-shell .ha-panel-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  .eu-shell .ha-console {
+    padding: 12px 12px 28px;
+  }
+  .eu-shell .ha-form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .eu-shell .ha-cell-wrap {
+    max-width: 240px;
+  }
+}

@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Test and Build (Frontend + Pure-Go)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: web
+        run: npm ci
+
+      - name: Run frontend unit tests
+        working-directory: web
+        run: npm test
+
+      - name: Build embedded frontend assets
+        working-directory: web
+        run: npm run build
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # internal/tray uses //go:build windows (pure-Go Win32) and //go:build !windows
+      # (headless no-op adapter), so Ubuntu CI runs with zero CGo or GUI headers.
+      - name: Run go vet
+        run: go vet ./...
+
+      - name: Run Go unit and integration tests with race detector
+        run: go test -race ./...
+
+      - name: Verify pure-Go Linux build (CGO_ENABLED=0)
+        env:
+          CGO_ENABLED: "0"
+        run: go build ./...
+
+      - name: Verify pure-Go Windows cross-compile (tray + autostart)
+        env:
+          CGO_ENABLED: "0"
+          GOOS: windows
+          GOARCH: amd64
+        run: go build ./...

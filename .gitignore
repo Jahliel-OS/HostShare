@@ -1,0 +1,55 @@
+# Local SQLite databases and WAL/SHM journal files
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.sqlite3
+*.sqlite*
+*-wal
+*-shm
+
+# Cached thumbnails and local runtime data
+.hostshare-cache/
+thumbs-cache/
+
+# Embedded Tailscale (tsnet) state, node keys, and certificates
+.hostshare-tsnet/
+tsnet-state/
+tailscaled.state
+*.key
+*.pem
+
+# Environment and secret files
+.env
+.env.*
+!.env.example
+
+# Frontend dependencies and build output (generated before Go //go:embed)
+node_modules/
+web/node_modules/
+web/dist/
+web/.vite/
+
+# Compiled binaries, GoReleaser output, and test coverage artifacts
+/host
+/host.exe
+/hostshare
+/hostshare.exe
+dist/
+*.exe
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+coverage.out
+
+# OS and editor metadata
+.DS_Store
+Thumbs.db
+Desktop.ini
+.idea/
+.vscode/
+*.swp
+*.swo

@@ -1,0 +1,128 @@
+# GoReleaser v2 configuration for HostShare cross-platform pure-Go single-binary releases.
+#
+# Platform notes & OS caveats:
+# - All targets compile with CGO_ENABLED=0 (pure-Go SQLite via modernc.org/sqlite, pure-Go
+#   image thumbnails, embedded Vite SPA via //go:embed all:dist in web/embed.go).
+# - Windows (amd64): Uses the native pure-Go Win32 system tray (internal/tray/tray_windows.go)
+#   and HKCU Run autostart. Console subsystem is intentionally kept (no -H=windowsgui) so CLI
+#   flags (--share, --headless, --auth-mode) and terminal logs remain visible.
+# - macOS (amd64/arm64): Uses the //go:build !windows headless tray adapter (zero CGo/AppKit
+#   dependencies), LaunchAgent autostart, and the localhost Admin Console (http://127.0.0.1:8081).
+# - Linux (amd64/arm64): Uses the //go:build !windows headless tray adapter (zero CGo/GTK
+#   dependencies), XDG autostart (.desktop), and the localhost Admin Console (http://127.0.0.1:8081).
+# - Video frame thumbnails optionally use ffmpeg from PATH (--ffmpeg); without ffmpeg,
+#   HostShare serves sidecar posters or metadata fallback cards gracefully.
+
+version: 2
+
+project_name: hostshare
+
+before:
+  hooks:
+    # Ensure fresh Vite SPA assets are embedded via web/embed.go (//go:embed all:dist)
+    # for both CI releases and local `goreleaser release --snapshot --clean` runs.
+    - cmd: npm run build
+      dir: web
+
+builds:
+  - id: hostshare-windows
+    main: ./cmd/host
+    binary: hostshare
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - windows
+    goarch:
+      - amd64
+    flags:
+      - -trimpath
+    ldflags:
+      # Omit -H=windowsgui so --headless and CLI flags retain stdout/stderr logging;
+      # native Win32 system tray icon still runs in interactive mode.
+      - -s -w
+
+  - id: hostshare-darwin
+    main: ./cmd/host
+    binary: hostshare
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - darwin
+    goarch:
+      - amd64
+      - arm64
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+
+  - id: hostshare-linux
+    main: ./cmd/host
+    binary: hostshare
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+
+archives:
+  - id: hostshare
+    ids:
+      - hostshare-windows
+      - hostshare-darwin
+      - hostshare-linux
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    formats:
+      - tar.gz
+    format_overrides:
+      - goos: windows
+        formats:
+          - zip
+    files:
+      - LICENSE
+      - CHANGELOG.md
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-next"
+
+changelog:
+  sort: asc
+  use: github
+  groups:
+    - title: Features
+      regexp: '^.*?feat(\([[:word:]]+\))??!?:.+$'
+      order: 0
+    - title: Security
+      regexp: '^.*?sec(\([[:word:]]+\))??!?:.+$'
+      order: 1
+    - title: Bug Fixes
+      regexp: '^.*?fix(\([[:word:]]+\))??!?:.+$'
+      order: 2
+    - title: Other Changes
+      order: 999
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - "^ci:"
+      - "^chore\\(release\\):"
+      - "Merge pull request"
+      - "Merge branch"
+
+release:
+  footer: |
+    ### Platform Notes
+    - **Windows (`amd64`):** Includes the pure-Go Win32 system tray icon and Windows Run autostart; console output stays attached for `--headless` and CLI logs.
+    - **macOS (`amd64`, `arm64`) & Linux (`amd64`, `arm64`):** Built with `CGO_ENABLED=0` and the headless tray adapter (zero GTK/AppKit dependencies). Manage the host via CLI flags and the localhost-only Admin Console (`http://127.0.0.1:8081`).
+    - **Video Thumbnails:** Install `ffmpeg` on your `PATH` (or pass `--ffmpeg`) for automatic single-frame previews; sidecar posters and metadata fallback cards work without `ffmpeg`.
+    - **Verification:** Verify downloads against `checksums.txt` (SHA-256).

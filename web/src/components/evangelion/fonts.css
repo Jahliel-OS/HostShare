@@ -1,0 +1,14 @@
+/* Vite-native EVA-UI font variable bindings (replaces next/font/google).
+ * Loaded exclusively by the Admin Console entry (admin.html).
+ */
+.eva-fonts-vite {
+  --eva-mincho: "Shippori Mincho B1", "Hiragino Mincho ProN", "Yu Mincho", Georgia, serif;
+  --eva-telop: "Barlow Condensed", "Arial Narrow", "Segoe UI", sans-serif;
+  --eva-display: "League Gothic", Impact, "Arial Narrow", sans-serif;
+  --eva-serif: "Newsreader", Georgia, "Times New Roman", serif;
+  --eva-mono: "Share Tech Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+  --eva-wide: "Archivo", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --eva-type: "Courier Prime", "Courier New", monospace;
+  --eva-geist: "Geist", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --eva-geist-mono: "Geist Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
