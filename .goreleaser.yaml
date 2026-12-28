@@ -21,8 +21,7 @@ before:
   hooks:
     # Ensure fresh Vite SPA assets are embedded via web/embed.go (//go:embed all:dist)
     # for both CI releases and local `goreleaser release --snapshot --clean` runs.
-    - cmd: npm run build
-      dir: web
+    - npm --prefix web run build
 
 builds:
   - id: hostshare-windows
