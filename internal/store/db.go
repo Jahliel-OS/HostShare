@@ -113,6 +113,14 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON audit_logs(created_at DESC);
 `,
 	},
+	{
+		version: 3,
+		name:    "media_items_rel_dir",
+		sql: `
+ALTER TABLE media_items ADD COLUMN rel_dir TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS idx_media_items_root_rel_dir ON media_items(root_id, rel_dir);
+`,
+	},
 }
 
 // Open initializes the SQLite database in WAL mode and runs explicit migrations.

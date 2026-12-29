@@ -9,6 +9,9 @@ export interface FileItem {
   etag: string;
   has_thumbnail: boolean;
   media_type: MediaType;
+  root_id?: number;
+  root_name?: string;
+  rel_dir?: string;
 }
 
 export interface HostInfo {

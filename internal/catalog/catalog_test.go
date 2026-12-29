@@ -208,3 +208,93 @@ func TestIndexerPreservesUUIDAndPrunesDeleted(t *testing.T) {
 			filesAfter[0].ID, filesAfter[0].ETag, movieID, movieETag)
 	}
 }
+
+func TestNormalizeRelDirAndRecursiveIndexing(t *testing.T) {
+	normCases := []struct {
+		in   string
+		want string
+	}{
+		{"movie.mp4", ""},
+		{"./movie.mp4", ""},
+		{"Dragon Ball/Chapter 2.pdf", "Dragon Ball"},
+		{"Urusei Yatsura/OVAs/Episode 2.mkv", "Urusei Yatsura/OVAs"},
+		{`Urusei Yatsura\OVAs\Episode 10.mkv`, "Urusei Yatsura/OVAs"},
+		{"/Leading/Slash/file.txt", "Leading/Slash"},
+		{"../escape.txt", ""},
+		{"", ""},
+	}
+	for _, tc := range normCases {
+		if got := catalog.NormalizeRelDir(tc.in); got != tc.want {
+			t.Errorf("NormalizeRelDir(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+
+	ctx := context.Background()
+	tmp := t.TempDir()
+	dbPath := filepath.Join(tmp, "host.db")
+	animeDir := filepath.Join(tmp, "Anime")
+	mangaDir := filepath.Join(tmp, "Manga")
+
+	mustWrite := func(p string, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", p, err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatalf("write %s: %v", p, err)
+		}
+	}
+
+	mustWrite(filepath.Join(animeDir, "cover.png"), "png-bytes")
+	mustWrite(filepath.Join(animeDir, "Urusei Yatsura", "OVAs", "Episode 2.mkv"), "ep2")
+	mustWrite(filepath.Join(animeDir, "Urusei Yatsura", "OVAs", "Episode 10.mkv"), "ep10")
+	mustWrite(filepath.Join(mangaDir, "Dragon Ball", "Chapter 2.pdf"), "%PDF-1.4 ch2")
+	mustWrite(filepath.Join(mangaDir, "Dragon Ball", "Chapter 10.pdf"), "%PDF-1.4 ch10")
+
+	st, err := store.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+
+	idx := catalog.NewIndexer(st, false)
+	stats, err := idx.RegisterAndScan(ctx, []string{animeDir, mangaDir})
+	if err != nil {
+		t.Fatalf("RegisterAndScan: %v", err)
+	}
+	if stats.Indexed != 5 {
+		t.Fatalf("expected 5 indexed files across 2 roots, got %d", stats.Indexed)
+	}
+
+	files, err := st.ListFiles(ctx)
+	if err != nil {
+		t.Fatalf("ListFiles: %v", err)
+	}
+	byName := make(map[string]store.FileRecord, len(files))
+	for _, f := range files {
+		byName[f.Name] = f
+	}
+
+	check := func(name, wantRoot, wantRelDir string) {
+		t.Helper()
+		rec, ok := byName[name]
+		if !ok {
+			t.Fatalf("missing indexed file %q", name)
+		}
+		if rec.RootName != wantRoot {
+			t.Errorf("%s RootName = %q, want %q", name, rec.RootName, wantRoot)
+		}
+		if rec.RelDir != wantRelDir {
+			t.Errorf("%s RelDir = %q, want %q", name, rec.RelDir, wantRelDir)
+		}
+		if strings.Contains(rec.RelDir, `\`) {
+			t.Errorf("%s RelDir contains backslash: %q", name, rec.RelDir)
+		}
+	}
+
+	check("cover.png", "Anime", "")
+	check("Episode 2.mkv", "Anime", "Urusei Yatsura/OVAs")
+	check("Episode 10.mkv", "Anime", "Urusei Yatsura/OVAs")
+	check("Chapter 2.pdf", "Manga", "Dragon Ball")
+	check("Chapter 10.pdf", "Manga", "Dragon Ball")
+}

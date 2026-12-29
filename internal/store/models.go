@@ -24,8 +24,10 @@ type SharedRoot struct {
 type FileRecord struct {
 	ID            string
 	RootID        int64
+	RootName      string
 	RootPath      string
 	RelPath       string
+	RelDir        string
 	Name          string
 	SizeBytes     int64
 	MimeType      string

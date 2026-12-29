@@ -80,6 +80,7 @@ func NewServer(cfg ServerConfig, st *store.Store, thumbSvc *thumbs.Service) *Ser
 
 	// Authenticated Client Control Plane & Data Plane endpoints.
 	mux.HandleFunc("GET /api/v1/files", s.requireSession(s.handleListFiles))
+	mux.HandleFunc("GET /api/v1/folders", s.requireSession(s.handleListFolders))
 	mux.HandleFunc("GET /api/v1/files/{id}/content", s.requireSession(s.handleFileContent))
 	mux.HandleFunc("GET /api/v1/files/{id}/thumb", s.requireSession(s.handleFileThumb))
 	mux.HandleFunc("POST /api/v1/requests", s.requireSession(s.handleCreateRequest))

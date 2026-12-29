@@ -8,6 +8,8 @@ interface FileCardProps {
   file: FileItem;
   watched?: WatchedRecord;
   downloadTask?: DownloadTask;
+  folderBadge?: string;
+  onOpenFolder?: () => void;
   hostOnline: boolean;
   onOpen: (file: FileItem) => void;
   onDownload: (file: FileItem) => void;
@@ -19,6 +21,8 @@ export function FileCard({
   file,
   watched,
   downloadTask,
+  folderBadge,
+  onOpenFolder,
   hostOnline,
   onOpen,
   onDownload,
@@ -31,6 +35,19 @@ export function FileCard({
 
   const badgeLabel =
     file.media_type === 'video' ? 'VIDEO' : file.media_type === 'image' ? 'IMAGE' : 'FILE';
+
+  const pct =
+    downloadTask && downloadTask.totalBytes > 0
+      ? Math.min(100, Math.round((downloadTask.bytesReceived / downloadTask.totalBytes) * 100))
+      : 0;
+
+  const showCardProgress =
+    downloadTask !== undefined &&
+    (downloadTask.status === 'starting' ||
+      downloadTask.status === 'downloading' ||
+      downloadTask.status === 'paused_offline' ||
+      downloadTask.status === 'paused_auth' ||
+      downloadTask.status === 'paused_user');
 
   return (
     <article className="hs-card" data-file-id={file.id}>
@@ -55,7 +72,7 @@ export function FileCard({
         )}
 
         <span className={`hs-media-badge hs-badge-${file.media_type}`}>{badgeLabel}</span>
-        {isWatched && <span className="hs-watched-pill">Watched</span>}
+        {isWatched && <span className="hs-watched-pill">WATCHED</span>}
       </button>
 
       <div className="hs-card-body">
@@ -68,6 +85,17 @@ export function FileCard({
           {file.name}
         </button>
 
+        {folderBadge && (
+          <button
+            type="button"
+            className="hs-folder-badge"
+            title={`Open folder ${folderBadge}`}
+            onClick={() => onOpenFolder?.()}
+          >
+            {folderBadge}
+          </button>
+        )}
+
         <div className="hs-card-meta">
           <span>{formatBytes(file.size_bytes)}</span>
           <span aria-hidden="true">·</span>
@@ -77,27 +105,24 @@ export function FileCard({
         <div className="hs-card-actions">
           <button
             type="button"
-            className="hs-btn hs-btn-ghost hs-btn-sm"
+            className="eu-btn hs-btn-sm hs-watch-btn"
+            data-variant={isWatched ? 'nominal' : undefined}
             aria-pressed={isWatched}
             onClick={() => onToggleWatched(file)}
           >
             {isWatched ? 'Unmark' : 'Watched'}
           </button>
           {(() => {
-            const pct =
-              downloadTask && downloadTask.totalBytes > 0
-                ? Math.min(100, Math.round((downloadTask.bytesReceived / downloadTask.totalBytes) * 100))
-                : 0;
             if (downloadTask?.status === 'starting') {
               return (
-                <button type="button" className="hs-btn hs-btn-secondary hs-btn-sm" disabled>
+                <button type="button" className="eu-btn hs-btn-sm" disabled>
                   Preparing...
                 </button>
               );
             }
             if (downloadTask?.status === 'downloading') {
               return (
-                <button type="button" className="hs-btn hs-btn-secondary hs-btn-sm" disabled>
+                <button type="button" className="eu-btn hs-btn-sm" disabled>
                   Downloading {pct}%
                 </button>
               );
@@ -108,7 +133,7 @@ export function FileCard({
               downloadTask?.status === 'paused_user'
             ) {
               return (
-                <button type="button" className="hs-btn hs-btn-secondary hs-btn-sm" disabled>
+                <button type="button" className="eu-btn hs-btn-sm" disabled>
                   Paused ({pct}%)
                 </button>
               );
@@ -117,7 +142,8 @@ export function FileCard({
               return (
                 <button
                   type="button"
-                  className="hs-btn hs-btn-primary hs-btn-sm"
+                  className="eu-btn hs-btn-sm"
+                  data-variant="primary"
                   onClick={() => onSaveReady(downloadTask.id)}
                 >
                   Save File
@@ -127,7 +153,8 @@ export function FileCard({
             return (
               <button
                 type="button"
-                className="hs-btn hs-btn-secondary hs-btn-sm"
+                className="eu-btn hs-btn-sm"
+                data-variant="primary"
                 disabled={!hostOnline}
                 onClick={() => onDownload(file)}
               >
@@ -137,6 +164,15 @@ export function FileCard({
           })()}
         </div>
       </div>
+
+      {showCardProgress && (
+        <div
+          className={`hs-card-progress hs-card-progress-${downloadTask.status}`}
+          aria-hidden="true"
+        >
+          <div className="hs-card-progress-fill" style={{ width: `${pct}%` }} />
+        </div>
+      )}
     </article>
   );
 }

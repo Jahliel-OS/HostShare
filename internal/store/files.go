@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"path"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -164,13 +166,18 @@ func (s *Store) UpsertFile(ctx context.Context, rec FileRecord) error {
 	if rec.HasThumbnail {
 		hasThumb = 1
 	}
+	relDir := normalizeRelDirValue(rec.RelDir)
+	if relDir == "" && strings.ContainsAny(rec.RelPath, "/\\") {
+		relDir = deriveRelDirFromRelPath(rec.RelPath)
+	}
 	_, err := s.db.ExecContext(
 		ctx,
 		`INSERT INTO media_items (
-			id, root_id, rel_path, name, size_bytes, mime_type, media_type,
+			id, root_id, rel_path, rel_dir, name, size_bytes, mime_type, media_type,
 			modified_at, mtime_unix_nano, etag, has_thumbnail, poster_rel_path, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(root_id, rel_path) DO UPDATE SET
+			rel_dir = excluded.rel_dir,
 			name = excluded.name,
 			size_bytes = excluded.size_bytes,
 			mime_type = excluded.mime_type,
@@ -184,6 +191,7 @@ func (s *Store) UpsertFile(ctx context.Context, rec FileRecord) error {
 		rec.ID,
 		rec.RootID,
 		rec.RelPath,
+		relDir,
 		rec.Name,
 		rec.SizeBytes,
 		rec.MimeType,
@@ -242,10 +250,10 @@ func (s *Store) PruneRootFiles(ctx context.Context, rootID int64, keepRelPaths m
 	return len(toDelete), nil
 }
 
-// ListFiles returns all indexed files joined with their root path.
+// ListFiles returns all indexed files joined with their shared root metadata.
 func (s *Store) ListFiles(ctx context.Context) ([]FileRecord, error) {
 	const query = `
-SELECT m.id, m.root_id, r.path, m.rel_path, m.name, m.size_bytes, m.mime_type,
+SELECT m.id, m.root_id, r.label, r.path, m.rel_path, m.rel_dir, m.name, m.size_bytes, m.mime_type,
        m.media_type, m.modified_at, m.mtime_unix_nano, m.etag, m.has_thumbnail,
        m.poster_rel_path, m.updated_at
 FROM media_items m
@@ -275,7 +283,7 @@ ORDER BY m.modified_at DESC, m.name ASC`
 // GetFileByID returns a single indexed file by its opaque UUID.
 func (s *Store) GetFileByID(ctx context.Context, id string) (FileRecord, error) {
 	const query = `
-SELECT m.id, m.root_id, r.path, m.rel_path, m.name, m.size_bytes, m.mime_type,
+SELECT m.id, m.root_id, r.label, r.path, m.rel_path, m.rel_dir, m.name, m.size_bytes, m.mime_type,
        m.media_type, m.modified_at, m.mtime_unix_nano, m.etag, m.has_thumbnail,
        m.poster_rel_path, m.updated_at
 FROM media_items m
@@ -304,8 +312,10 @@ func scanFileRecord(scanner rowScanner) (FileRecord, error) {
 	err := scanner.Scan(
 		&rec.ID,
 		&rec.RootID,
+		&rec.RootName,
 		&rec.RootPath,
 		&rec.RelPath,
+		&rec.RelDir,
 		&rec.Name,
 		&rec.SizeBytes,
 		&rec.MimeType,
@@ -320,6 +330,11 @@ func scanFileRecord(scanner rowScanner) (FileRecord, error) {
 	if err != nil {
 		return FileRecord{}, err
 	}
+	rec.RootName = safeRootLabel(rec.RootName, rec.RootPath, rec.RootID)
+	rec.RelDir = normalizeRelDirValue(rec.RelDir)
+	if rec.RelDir == "" && strings.ContainsAny(rec.RelPath, "/\\") {
+		rec.RelDir = deriveRelDirFromRelPath(rec.RelPath)
+	}
 	rec.HasThumbnail = hasThumb != 0
 	modTime, err := time.Parse(time.RFC3339, modStr)
 	if err != nil {
@@ -332,4 +347,41 @@ func scanFileRecord(scanner rowScanner) (FileRecord, error) {
 	rec.ModifiedAt = modTime
 	rec.UpdatedAt = updTime
 	return rec, nil
+}
+
+func safeRootLabel(label, rootPath string, rootID int64) string {
+	trimmed := strings.TrimSpace(label)
+	if trimmed != "" && trimmed != "." && trimmed != "/" && trimmed != "\\" {
+		return trimmed
+	}
+	base := strings.TrimSpace(filepath.Base(rootPath))
+	if base != "" && base != "." && base != "/" && base != "\\" {
+		return base
+	}
+	return fmt.Sprintf("Share %d", rootID)
+}
+
+func deriveRelDirFromRelPath(relPath string) string {
+	slash := strings.ReplaceAll(relPath, "\\", "/")
+	cleaned := path.Clean(slash)
+	if cleaned == "." || cleaned == "/" || cleaned == "" {
+		return ""
+	}
+	return normalizeRelDirValue(path.Dir(cleaned))
+}
+
+func normalizeRelDirValue(raw string) string {
+	if strings.TrimSpace(raw) == "" {
+		return ""
+	}
+	slash := strings.ReplaceAll(raw, "\\", "/")
+	cleaned := path.Clean(slash)
+	if cleaned == "." || cleaned == "/" || cleaned == "" {
+		return ""
+	}
+	cleaned = strings.Trim(cleaned, "/")
+	if cleaned == "" || cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+		return ""
+	}
+	return cleaned
 }

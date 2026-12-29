@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 )
@@ -94,4 +95,26 @@ func ensureContained(realRoot, target string) error {
 		return fmt.Errorf("catalog: resolved path %q outside root: %w", rel, ErrPathEscape)
 	}
 	return nil
+}
+
+// NormalizeRelDir extracts a normalized, forward-slash-separated relative subfolder path
+// from a root-relative file path (returning "" for files directly inside the shared root).
+func NormalizeRelDir(relPath string) string {
+	slash := strings.ReplaceAll(strings.TrimSpace(relPath), "\\", "/")
+	if slash == "" {
+		return ""
+	}
+	cleaned := path.Clean(slash)
+	if cleaned == "." || cleaned == "/" || cleaned == "" {
+		return ""
+	}
+	dir := path.Dir(cleaned)
+	if dir == "." || dir == "/" {
+		return ""
+	}
+	dir = strings.Trim(dir, "/")
+	if dir == "" || dir == "." || dir == ".." || strings.HasPrefix(dir, "../") {
+		return ""
+	}
+	return dir
 }

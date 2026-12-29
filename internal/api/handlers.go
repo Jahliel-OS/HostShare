@@ -7,6 +7,8 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"path"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -23,7 +25,8 @@ const (
 	maxClientNameRunes  = 64
 )
 
-// FileItemDTO matches the locked Option A JSON contract for GET /api/v1/files.
+// FileItemDTO matches the locked Option A JSON contract for GET /api/v1/files,
+// extended with normalized folder metadata (never exposing absolute OS paths).
 type FileItemDTO struct {
 	ID           string `json:"id"`
 	Name         string `json:"name"`
@@ -33,6 +36,19 @@ type FileItemDTO struct {
 	ETag         string `json:"etag"`
 	HasThumbnail bool   `json:"has_thumbnail"`
 	MediaType    string `json:"media_type"`
+	RootID       int64  `json:"root_id"`
+	RootName     string `json:"root_name"`
+	RelDir       string `json:"rel_dir"`
+}
+
+// FolderSummaryDTO describes a shared root or nested subfolder without exposing OS paths.
+type FolderSummaryDTO struct {
+	RootID     int64  `json:"root_id"`
+	RootName   string `json:"root_name"`
+	RelDir     string `json:"rel_dir"`
+	Name       string `json:"name"`
+	ItemCount  int    `json:"item_count"`
+	TotalBytes int64  `json:"total_bytes"`
 }
 
 // HostInfoDTO describes basic Host identity and runtime state.
@@ -75,9 +91,73 @@ func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
 			ETag:         rec.ETag,
 			HasThumbnail: rec.HasThumbnail,
 			MediaType:    rec.MediaType,
+			RootID:       rec.RootID,
+			RootName:     rec.RootName,
+			RelDir:       rec.RelDir,
 		})
 	}
 	writeJSON(w, http.StatusOK, items)
+}
+
+func (s *Server) handleListFolders(w http.ResponseWriter, r *http.Request) {
+	records, err := s.store.ListFiles(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "store_error", "failed to list folders")
+		return
+	}
+
+	type folderKey struct {
+		rootID int64
+		relDir string
+	}
+	agg := make(map[folderKey]*FolderSummaryDTO)
+	addCount := func(rootID int64, rootName, relDir, displayName string, size int64) {
+		k := folderKey{rootID: rootID, relDir: relDir}
+		entry, ok := agg[k]
+		if !ok {
+			entry = &FolderSummaryDTO{
+				RootID:   rootID,
+				RootName: rootName,
+				RelDir:   relDir,
+				Name:     displayName,
+			}
+			agg[k] = entry
+		}
+		entry.ItemCount++
+		entry.TotalBytes += size
+	}
+
+	for _, rec := range records {
+		addCount(rec.RootID, rec.RootName, "", rec.RootName, rec.SizeBytes)
+		if rec.RelDir == "" {
+			continue
+		}
+		parts := strings.Split(rec.RelDir, "/")
+		curr := ""
+		for _, seg := range parts {
+			if seg == "" {
+				continue
+			}
+			if curr == "" {
+				curr = seg
+			} else {
+				curr = path.Join(curr, seg)
+			}
+			addCount(rec.RootID, rec.RootName, curr, seg, rec.SizeBytes)
+		}
+	}
+
+	out := make([]FolderSummaryDTO, 0, len(agg))
+	for _, entry := range agg {
+		out = append(out, *entry)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].RootID != out[j].RootID {
+			return out[i].RootID < out[j].RootID
+		}
+		return out[i].RelDir < out[j].RelDir
+	})
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) handleHostInfo(w http.ResponseWriter, r *http.Request) {

@@ -1,10 +1,67 @@
 import type { FileItem, WatchedRecord } from '../shared/types';
+import type { FolderEntry } from './folders';
 
-export type SortMode = 'date' | 'size' | 'watched' | 'random';
+export type SortMode = 'name' | 'date' | 'size' | 'watched' | 'random';
 export type SortDirection = 'asc' | 'desc';
 
+export interface SortPreference {
+  mode: SortMode;
+  direction: SortDirection;
+}
+
+const SORT_PREF_STORAGE_KEY = 'hostshare.client.sortPreference';
+const DEFAULT_SORT_PREF: SortPreference = { mode: 'date', direction: 'desc' };
+const VALID_MODES: ReadonlySet<string> = new Set(['name', 'date', 'size', 'watched', 'random']);
+
 /**
- * Deterministic 32-bit FNV-1a hash combining a shuffle seed with an opaque file UUID.
+ * Natural numeric-aware, case-insensitive string comparator so
+ * "Episode 2.mkv" sorts before "Episode 10.mkv".
+ */
+export function compareNatural(a: string, b: string): number {
+  return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+}
+
+export function loadSortPreference(storage?: Pick<Storage, 'getItem'>): SortPreference {
+  try {
+    const store = storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined);
+    const raw = store?.getItem(SORT_PREF_STORAGE_KEY);
+    if (!raw) {
+      return DEFAULT_SORT_PREF;
+    }
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== 'object' || parsed === null) {
+      return DEFAULT_SORT_PREF;
+    }
+    const rec = parsed as Record<string, unknown>;
+    const mode = typeof rec['mode'] === 'string' && VALID_MODES.has(rec['mode'])
+      ? (rec['mode'] as SortMode)
+      : DEFAULT_SORT_PREF.mode;
+    const direction: SortDirection =
+      rec['direction'] === 'asc' || rec['direction'] === 'desc'
+        ? rec['direction']
+        : mode === 'name' || mode === 'watched'
+          ? 'asc'
+          : 'desc';
+    return { mode, direction };
+  } catch {
+    return DEFAULT_SORT_PREF;
+  }
+}
+
+export function saveSortPreference(
+  pref: SortPreference,
+  storage?: Pick<Storage, 'setItem'>,
+): void {
+  try {
+    const store = storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined);
+    store?.setItem(SORT_PREF_STORAGE_KEY, JSON.stringify(pref));
+  } catch {
+    // Ignore storage quota or privacy-mode errors.
+  }
+}
+
+/**
+ * Deterministic 32-bit FNV-1a hash combining a shuffle seed with an opaque ID or folder key.
  */
 export function deterministicRank(seed: number, id: string): number {
   let h = (2166136261 ^ (seed >>> 0)) >>> 0;
@@ -33,31 +90,42 @@ export function sortFiles(
 
   copy.sort((a, b) => {
     switch (mode) {
+      case 'name': {
+        const diff = compareNatural(a.name, b.name);
+        if (diff !== 0) {
+          return diff * dir;
+        }
+        const exact = a.name.localeCompare(b.name);
+        if (exact !== 0) {
+          return exact * dir;
+        }
+        return a.id.localeCompare(b.id) * dir;
+      }
       case 'date': {
         const diff = Date.parse(a.modified_at) - Date.parse(b.modified_at);
         if (diff !== 0 && !Number.isNaN(diff)) {
           return diff * dir;
         }
-        return a.name.localeCompare(b.name);
+        return compareNatural(a.name, b.name);
       }
       case 'size': {
         if (a.size_bytes !== b.size_bytes) {
           return (a.size_bytes - b.size_bytes) * dir;
         }
-        return a.name.localeCompare(b.name);
+        return compareNatural(a.name, b.name);
       }
       case 'watched': {
         const aWatched = watchedMap[a.id]?.watched ? 1 : 0;
         const bWatched = watchedMap[b.id]?.watched ? 1 : 0;
         if (aWatched !== bWatched) {
-          // Default desc puts unwatched first when asc, or watched first when desc.
+          // asc puts unwatched first; desc puts watched first.
           return (aWatched - bWatched) * dir;
         }
         const dateDiff = Date.parse(b.modified_at) - Date.parse(a.modified_at);
         if (dateDiff !== 0 && !Number.isNaN(dateDiff)) {
           return dateDiff;
         }
-        return a.name.localeCompare(b.name);
+        return compareNatural(a.name, b.name);
       }
       case 'random': {
         const ra = deterministicRank(shuffleSeed, a.id);
@@ -66,6 +134,58 @@ export function sortFiles(
           return ra - rb;
         }
         return a.id.localeCompare(b.id);
+      }
+    }
+  });
+  return copy;
+}
+
+export function sortFolders(
+  folders: readonly FolderEntry[],
+  mode: SortMode,
+  direction: SortDirection,
+  shuffleSeed: number,
+): FolderEntry[] {
+  const copy = [...folders];
+  const dir = direction === 'asc' ? 1 : -1;
+
+  copy.sort((a, b) => {
+    switch (mode) {
+      case 'name': {
+        const diff = compareNatural(a.name, b.name);
+        if (diff !== 0) {
+          return diff * dir;
+        }
+        return a.key.localeCompare(b.key) * dir;
+      }
+      case 'date': {
+        const diff = Date.parse(a.latestModifiedAt) - Date.parse(b.latestModifiedAt);
+        if (diff !== 0 && !Number.isNaN(diff)) {
+          return diff * dir;
+        }
+        return compareNatural(a.name, b.name);
+      }
+      case 'size': {
+        if (a.totalBytes !== b.totalBytes) {
+          return (a.totalBytes - b.totalBytes) * dir;
+        }
+        return compareNatural(a.name, b.name);
+      }
+      case 'watched': {
+        const aWatched = a.allWatched ? 1 : 0;
+        const bWatched = b.allWatched ? 1 : 0;
+        if (aWatched !== bWatched) {
+          return (aWatched - bWatched) * dir;
+        }
+        return compareNatural(a.name, b.name);
+      }
+      case 'random': {
+        const ra = deterministicRank(shuffleSeed, a.key);
+        const rb = deterministicRank(shuffleSeed, b.key);
+        if (ra !== rb) {
+          return ra - rb;
+        }
+        return a.key.localeCompare(b.key);
       }
     }
   });

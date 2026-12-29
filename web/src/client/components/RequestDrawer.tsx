@@ -82,6 +82,12 @@ export function RequestDrawer({ open, username, hostOnline, onClose }: RequestDr
       <div className="hs-modal hs-request-modal">
         <div className="hs-modal-header">
           <div className="hs-modal-title-wrap">
+            <div className="hs-modal-kicker-row">
+              <span className="hs-modal-jp" aria-hidden="true">
+                要請送信
+              </span>
+              <span className="eu-badge">1-WAY DISPATCH</span>
+            </div>
             <h2 id="hs-request-title" className="hs-modal-title">
               Request a File
             </h2>
@@ -91,7 +97,7 @@ export function RequestDrawer({ open, username, hostOnline, onClose }: RequestDr
           </div>
           <button
             type="button"
-            className="hs-btn hs-btn-ghost hs-btn-sm"
+            className="eu-btn hs-btn-sm"
             aria-label="Close request drawer"
             onClick={onClose}
           >
@@ -101,44 +107,62 @@ export function RequestDrawer({ open, username, hostOnline, onClose }: RequestDr
 
         {submitted ? (
           <div className="hs-request-confirm" role="status">
-            <p className="hs-confirm-title">Request sent to Host</p>
+            <div className="eu-alert" data-variant="nominal">
+              <div className="eu-alert-rail" aria-hidden="true" />
+              <div className="eu-alert-body">
+                <div className="eu-alert-head">
+                  <span className="eu-alert-jp" aria-hidden="true">
+                    受理
+                  </span>
+                  <span className="eu-alert-title">REQUEST SENT TO HOST</span>
+                </div>
+                <p className="eu-alert-desc">
+                  Submitted as <strong>{submitted.client_name}</strong> · Status:{' '}
+                  {submitted.status.toUpperCase()}
+                </p>
+              </div>
+            </div>
             <blockquote className="hs-confirm-quote">{submitted.message}</blockquote>
-            <p className="hs-confirm-meta">
-              Submitted as <strong>{submitted.client_name}</strong> · Status: {submitted.status}
-            </p>
             <div className="hs-modal-footer">
               <button
                 type="button"
-                className="hs-btn hs-btn-secondary"
+                className="eu-btn hs-btn-md"
                 onClick={() => setSubmitted(null)}
               >
                 Send Another
               </button>
-              <button type="button" className="hs-btn hs-btn-primary" onClick={onClose}>
+              <button
+                type="button"
+                className="eu-btn hs-btn-md"
+                data-variant="primary"
+                onClick={onClose}
+              >
                 Done
               </button>
             </div>
           </div>
         ) : (
           <form className="hs-request-form" onSubmit={handleSubmit}>
-            <label htmlFor="hs-request-textarea" className="hs-field-label">
-              What file or movie are you looking for?
-            </label>
-            <textarea
-              id="hs-request-textarea"
-              className="hs-textarea"
-              rows={4}
-              maxLength={MAX_CHARS}
-              placeholder="e.g. Could you share Interstellar (2014) 1080p?"
-              value={message}
-              disabled={submitting}
-              onChange={(ev) => {
-                setMessage(ev.target.value);
-                if (errorText) {
-                  setErrorText(null);
-                }
-              }}
-            />
+            <div className="eu-field">
+              <label htmlFor="hs-request-textarea" className="eu-field-label">
+                What file or movie are you looking for?
+              </label>
+              <textarea
+                id="hs-request-textarea"
+                className="eu-textarea hs-textarea"
+                rows={4}
+                maxLength={MAX_CHARS}
+                placeholder="e.g. Could you share Interstellar (2014) 1080p?"
+                value={message}
+                disabled={submitting}
+                onChange={(ev) => {
+                  setMessage(ev.target.value);
+                  if (errorText) {
+                    setErrorText(null);
+                  }
+                }}
+              />
+            </div>
 
             <div className="hs-request-counter-row">
               <span
@@ -148,23 +172,35 @@ export function RequestDrawer({ open, username, hostOnline, onClose }: RequestDr
                 {charCount} / {MAX_CHARS}
               </span>
               {!hostOnline && (
-                <span className="hs-inline-warn">Host is currently offline.</span>
+                <span className="eu-badge" data-variant="emergency">
+                  HOST OFFLINE
+                </span>
               )}
             </div>
 
             {errorText && (
-              <p className="hs-form-error" role="alert">
-                {errorText}
-              </p>
+              <div className="eu-alert" data-variant="emergency" role="alert">
+                <div className="eu-alert-hazard" aria-hidden="true" />
+                <div className="eu-alert-body">
+                  <div className="eu-alert-head">
+                    <span className="eu-alert-jp" aria-hidden="true">
+                      警告
+                    </span>
+                    <span className="eu-alert-title">DISPATCH FAILED</span>
+                  </div>
+                  <p className="eu-alert-desc">{errorText}</p>
+                </div>
+              </div>
             )}
 
             <div className="hs-modal-footer">
-              <button type="button" className="hs-btn hs-btn-ghost" onClick={onClose}>
+              <button type="button" className="eu-btn hs-btn-md" onClick={onClose}>
                 Cancel
               </button>
               <button
                 type="submit"
-                className="hs-btn hs-btn-primary"
+                className="eu-btn hs-btn-md"
+                data-variant="primary"
                 disabled={submitting || !hostOnline || trimmed.length === 0}
               >
                 {submitting ? 'Sending...' : 'Send Request'}

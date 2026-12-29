@@ -7,6 +7,7 @@ import { formatBytes, formatDateShort } from '../sorting';
 
 interface MediaModalProps {
   file: FileItem;
+  folderLabel?: string;
   watched?: WatchedRecord;
   downloadTask?: DownloadTask;
   connection: ConnectionStatus;
@@ -18,6 +19,7 @@ interface MediaModalProps {
 
 export function MediaModal({
   file,
+  folderLabel,
   watched,
   downloadTask,
   connection,
@@ -111,7 +113,9 @@ export function MediaModal({
     savedTimeRef.current = video.currentTime;
     const now = Date.now();
     const nearEnd =
-      Number.isFinite(video.duration) && video.duration > 0 && video.currentTime / video.duration >= 0.9;
+      Number.isFinite(video.duration) &&
+      video.duration > 0 &&
+      video.currentTime / video.duration >= 0.9;
     if (nearEnd && !isWatched) {
       lastSavedStampRef.current = now;
       onSaveProgress(file, true, video.currentTime);
@@ -159,16 +163,25 @@ export function MediaModal({
       <div className="hs-modal hs-media-modal">
         <div className="hs-modal-header">
           <div className="hs-modal-title-wrap">
+            <div className="hs-modal-kicker-row">
+              <span className="hs-modal-jp" aria-hidden="true">
+                媒体再生
+              </span>
+              <span className="eu-badge" data-variant={file.media_type === 'image' ? 'mint' : undefined}>
+                {file.media_type.toUpperCase()}
+              </span>
+            </div>
             <h2 id="hs-media-modal-title" className="hs-modal-title" title={file.name}>
               {file.name}
             </h2>
             <p className="hs-modal-subtitle">
+              {folderLabel ? `${folderLabel} · ` : ''}
               {formatBytes(file.size_bytes)} · {file.mime_type} · {formatDateShort(file.modified_at)}
             </p>
           </div>
           <button
             type="button"
-            className="hs-btn hs-btn-ghost hs-btn-sm"
+            className="eu-btn hs-btn-sm"
             aria-label="Close preview"
             onClick={onClose}
           >
@@ -197,17 +210,21 @@ export function MediaModal({
                 }}
               />
               {!hostOnline && (
-                <div className="hs-media-overlay" role="status">
-                  Host Offline — Playback paused at {Math.floor(savedTimeRef.current)}s. Will resume
-                  automatically on reconnect.
+                <div className="hs-media-status-bar hs-media-status-alert" role="status">
+                  <strong>HOST OFFLINE</strong>
+                  <span>
+                    Playback paused at {Math.floor(savedTimeRef.current)}s. Will resume
+                    automatically on reconnect.
+                  </span>
                 </div>
               )}
               {tapToResume && hostOnline && (
-                <div className="hs-media-overlay">
+                <div className="hs-media-status-bar">
                   <span>Host reconnected.</span>
                   <button
                     type="button"
-                    className="hs-btn hs-btn-primary hs-btn-sm"
+                    className="eu-btn hs-btn-sm"
+                    data-variant="primary"
                     onClick={handleManualResume}
                   >
                     Tap to Resume
@@ -219,6 +236,7 @@ export function MediaModal({
 
           {file.media_type === 'video' && (!canStreamVideo || videoPlaybackFailed) && (
             <div className="hs-file-preview-card">
+              <span className="hs-fallback-ext hs-preview-ext">{extLabel || 'VIDEO'}</span>
               <p className="hs-file-preview-label">
                 In-browser video playback is not supported for {extLabel || 'this video container'}.
               </p>
@@ -244,7 +262,10 @@ export function MediaModal({
 
           {file.media_type === 'other' && (
             <div className="hs-file-preview-card">
-              <p className="hs-file-preview-label">Direct browser preview is unavailable for this file type.</p>
+              <span className="hs-fallback-ext hs-preview-ext">{extLabel || 'FILE'}</span>
+              <p className="hs-file-preview-label">
+                Direct browser preview is unavailable for this file type.
+              </p>
               <p className="hs-file-preview-meta">
                 Use the download button below to save <strong>{file.name}</strong>.
               </p>
@@ -255,7 +276,8 @@ export function MediaModal({
         <div className="hs-modal-footer">
           <button
             type="button"
-            className="hs-btn hs-btn-ghost"
+            className="eu-btn hs-btn-md"
+            data-variant={isWatched ? 'nominal' : undefined}
             onClick={() => onSaveProgress(file, !isWatched, savedTimeRef.current)}
           >
             {isWatched ? 'Mark Unwatched' : 'Mark Watched'}
@@ -263,18 +285,21 @@ export function MediaModal({
           {(() => {
             const pct =
               downloadTask && downloadTask.totalBytes > 0
-                ? Math.min(100, Math.round((downloadTask.bytesReceived / downloadTask.totalBytes) * 100))
+                ? Math.min(
+                    100,
+                    Math.round((downloadTask.bytesReceived / downloadTask.totalBytes) * 100),
+                  )
                 : 0;
             if (downloadTask?.status === 'starting') {
               return (
-                <button type="button" className="hs-btn hs-btn-primary" disabled>
+                <button type="button" className="eu-btn hs-btn-md" data-variant="primary" disabled>
                   Preparing Download...
                 </button>
               );
             }
             if (downloadTask?.status === 'downloading') {
               return (
-                <button type="button" className="hs-btn hs-btn-primary" disabled>
+                <button type="button" className="eu-btn hs-btn-md" data-variant="primary" disabled>
                   Downloading ({pct}%)...
                 </button>
               );
@@ -285,7 +310,7 @@ export function MediaModal({
               downloadTask?.status === 'paused_user'
             ) {
               return (
-                <button type="button" className="hs-btn hs-btn-primary" disabled>
+                <button type="button" className="eu-btn hs-btn-md" data-variant="primary" disabled>
                   Download Paused ({pct}%)
                 </button>
               );
@@ -294,7 +319,8 @@ export function MediaModal({
               return (
                 <button
                   type="button"
-                  className="hs-btn hs-btn-primary"
+                  className="eu-btn hs-btn-md"
+                  data-variant="primary"
                   onClick={() => onSaveReady(downloadTask.id)}
                 >
                   Save File ({formatBytes(file.size_bytes)})
@@ -304,7 +330,8 @@ export function MediaModal({
             return (
               <button
                 type="button"
-                className="hs-btn hs-btn-primary"
+                className="eu-btn hs-btn-md"
+                data-variant="primary"
                 disabled={!hostOnline}
                 onClick={() => onDownload(file)}
               >

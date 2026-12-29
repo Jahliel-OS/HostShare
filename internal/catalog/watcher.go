@@ -202,8 +202,11 @@ func (w *Watcher) loop() {
 			if !matched {
 				continue
 			}
-			if ev.Has(fsnotify.Create) {
+			if ev.Has(fsnotify.Create) || ev.Has(fsnotify.Rename) {
 				w.maybeWatchNewDir(ev.Name, rootID)
+			}
+			if ev.Has(fsnotify.Remove) || ev.Has(fsnotify.Rename) {
+				w.removeWatchesUnder(ev.Name)
 			}
 			schedule(rootID)
 
@@ -250,12 +253,32 @@ func (w *Watcher) matchEventRoot(eventPath string) (int64, bool) {
 }
 
 func (w *Watcher) maybeWatchNewDir(path string, rootID int64) {
-	info, err := os.Stat(path)
-	if err != nil || !info.IsDir() {
+	cleaned := filepath.Clean(path)
+	// Use Lstat first so symlinks pointing outside the shared root are never watched.
+	linfo, err := os.Lstat(cleaned)
+	if err != nil || linfo.Mode()&os.ModeSymlink != 0 || !linfo.IsDir() {
 		return
 	}
+
+	w.mu.Lock()
+	root, ok := w.roots[rootID]
+	closed := w.closed
+	w.mu.Unlock()
+	if closed || !ok {
+		return
+	}
+
+	resolved, err := filepath.EvalSymlinks(cleaned)
+	if err != nil {
+		return
+	}
+	resolved = filepath.Clean(resolved)
+	if !isWithinRoot(root.Path, resolved) {
+		return
+	}
+
 	newDirs := make(map[string]int64)
-	collectWatchDirs(filepath.Clean(path), rootID, newDirs)
+	collectWatchDirs(resolved, rootID, newDirs)
 
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -263,6 +286,54 @@ func (w *Watcher) maybeWatchNewDir(path string, rootID int64) {
 		return
 	}
 	for dir, rid := range newDirs {
+		if _, exists := w.watched[dir]; exists {
+			continue
+		}
+		if err := w.fsw.Add(dir); err == nil {
+			w.watched[dir] = rid
+		}
+	}
+}
+
+func (w *Watcher) removeWatchesUnder(targetPath string) {
+	cleaned := filepath.Clean(targetPath)
+	// If the path still exists on disk as a directory (e.g. rename destination), keep it watched.
+	if info, err := os.Lstat(cleaned); err == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
+		return
+	}
+
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.closed {
+		return
+	}
+	for dir := range w.watched {
+		if strings.EqualFold(dir, cleaned) || ensureContained(cleaned, dir) == nil {
+			_ = w.fsw.Remove(dir)
+			delete(w.watched, dir)
+		}
+	}
+}
+
+func (w *Watcher) reconcileRootWatches(root store.SharedRoot) {
+	desired := make(map[string]int64)
+	collectWatchDirs(root.Path, root.ID, desired)
+
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.closed {
+		return
+	}
+	for dir, rid := range w.watched {
+		if rid != root.ID {
+			continue
+		}
+		if _, keep := desired[dir]; !keep {
+			_ = w.fsw.Remove(dir)
+			delete(w.watched, dir)
+		}
+	}
+	for dir, rid := range desired {
 		if _, exists := w.watched[dir]; exists {
 			continue
 		}
@@ -291,6 +362,10 @@ func (w *Watcher) processDirtyRoots(rootIDs []int64) {
 		if !ok {
 			continue
 		}
+
+		// Reconcile recursive directory watches for this root so rapid nested mkdir/remove
+		// bursts never miss new subdirectories or leak stale watch entries.
+		w.reconcileRootWatches(root)
 
 		stats, err := w.indexer.ScanRoot(ctx, root)
 		if err != nil {

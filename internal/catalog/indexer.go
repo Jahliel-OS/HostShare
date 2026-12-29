@@ -176,6 +176,7 @@ func (idx *Indexer) indexFile(
 		RootID:        rootID,
 		RootPath:      realRoot,
 		RelPath:       relSlash,
+		RelDir:        NormalizeRelDir(relSlash),
 		Name:          filepath.Base(safePath),
 		SizeBytes:     info.Size(),
 		MimeType:      mimeType,
