@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.1.1] - 2026-12-28
+
+### Fixed
+- **Reliable Client Downloads & Native Streaming Fallback:** Default non-FSA browsers (Safari, Firefox, mobile, plain HTTP/LAN/Tailscale IP origins) and restricted webviews that immediately reject `showSaveFilePicker` to synchronous native `<a href="...?download=1" download>` streaming so PDFs and large `.mkv`/`.mp4` files save straight to disk on the first click with zero JS RAM overhead. Cap opt-in OPFS staging to ≤ 50 MiB with synchronous save handoff and a 60s cleanup window, and raise the download tray above media modals.
+- **Single-Flight Download Deduplication:** Guard `DownloadManager` per `fileId` against duplicate parallel chunk loops from rapid double-clicks or WebSocket reconnect flaps, disable/show live progress on Download buttons while transfers are active, and tag FSA chunk requests with `X-HostShare-Transfer-ID`.
+- **RFC 5987 Headers & `.mkv` Preview Fallback:** Emit RFC 6266 + RFC 5987 dual `Content-Disposition` headers (`filename="..."` + `filename*=UTF-8''...`) supporting spaces, brackets, and UTF-8 names; enforce `attachment` on `?download=1` / `?intent=download` and non-browser-playable video containers (`.mkv`), and render a direct-download fallback in `MediaModal` instead of mounting `<video>` probes for `.mkv`/`.avi`.
+- **Deduplicated `STREAM` vs `DOWNLOAD` Audit Logging:** Filter `HEAD`, `304`/`416`, and tiny browser probes (`bytes=0-1`, `bytes=0-1445`), classify inline playback (`?intent=stream`) as `STREAM` distinct from `DOWNLOAD`, and collapse sequential Range chunks and video seeks per `(session, file, event_type)` via a bounded 5-minute sliding-window deduplicator.
+
 ## [v0.1.0] - 2026-12-28
 
 ### Added
