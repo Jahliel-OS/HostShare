@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.2.0] - 2026-12-29
+
+### Added
+- **Hierarchical Folder Navigation:** Added SQLite relative folder metadata (`rel_dir`, `root_id`, `root_name`) and `GET /api/v1/folders` without exposing absolute Host OS paths, recursive symlink-safe `fsnotify` subdirectory watching/pruning, navigable folder cards with item/subfolder/size rollups, breadcrumb bar + `← Up` button synced with browser Back/Forward history, and cross-folder search with clickable relative folder badges.
+- **Natural Alphabetical Sorting:** Added natural numeric-aware Alphabetical (`A–Z` / `Z–A`) sorting (`Episode 2` before `Episode 10`) alongside Date, Size, Watched, and Random sorting for both folders and files, persisted per user in `localStorage`.
+- **Evangelion UI (EVA-UI) Client Redesign:** Redesigned the Client Web Application (`LoginGate`, `HeaderBar`, `Toolbar`, `BreadcrumbBar`, `FolderCard`, `FileCard`, `MediaModal`, `RequestDrawer`, and `DownloadTray`) inside `<EvaShell>` with a persisted runtime `Original` | `Modern` | `Mono` theme switcher, Vite-native EVA typography, unobstructed media thumbnails and `<video>`/`<img>` viewer, and responsive 390px mobile layout with zero horizontal overflow.
+
 ## [v0.1.1] - 2026-12-28
 
 ### Fixed
