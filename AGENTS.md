@@ -32,26 +32,28 @@ Operating contract for AI coding agents and human contributors working on this s
 ## 3. Transport & Packet Design (Option A)
 
 - **Control Plane (HTTP JSON + WebSocket):**
-  - REST JSON under `/api/v1/...` and WebSocket at `/api/v1/ws` (Client) and `/api/v1/admin/ws` (Localhost Admin).
+  - REST JSON under `/api/v1/...` and WebSocket at `/api/v1/ws` (Client); Host Admin API lives on a separate `127.0.0.1` listener under `/admin/api/v1/...`.
   - Handles Host online/offline heartbeats, catalog version updates, auth sessions, client watched status, and 1-way Client-to-Host file requests.
 - **Data Plane (HTTP Byte-Range Streaming):**
-  - Single endpoint pattern (`/api/v1/files/{id}/content`) serving both in-browser `<video>`/`<img>` streaming and resumable downloads.
-  - MUST support `Accept-Ranges: bytes`, `Range` (`206 Partial Content`, `416 Range Not Satisfiable`), `If-Range`, and a **deterministic `ETag`** (derived from file ID, byte size, and mtime/content fingerprint) so mid-transfer file edits invalidate stale resumes safely.
+  - Single endpoint (`/api/v1/files/{id}/content`) supporting `?download=1` / `?intent=download` (forced attachment) and `?intent=stream` (inline preview for browser-playable media only).
+  - MUST support `Accept-Ranges: bytes`, `Range` (`206 Partial Content`, `416 Range Not Satisfiable`), `If-Range`, a **deterministic `ETag`** (derived from file ID, byte size, and mtime/content fingerprint), `X-Content-Type-Options: nosniff`, and RFC 6266 + RFC 5987 dual `Content-Disposition` (`filename="<ascii>"; filename*=UTF-8''<encoded>`).
+  - **Container Playability:** Never allowlist non-browser-playable video containers (`.mkv` / `video/x-matroska`, `.avi`) for `inline` serving or mount them in `<video>`; render a direct-download fallback instead.
+  - **Transfer Audit Deduplication:** Never log `HEAD`, `304`/`416`, or tiny browser probes (`bytes=0-1`, `bytes=0-1445`). Classify inline playback as `stream` and forced downloads/attachments as `download`, deduplicated per `(session, file, event_type)` via a bounded sliding window plus `X-HostShare-Transfer-ID`.
 - **Client Auto-Pause & Auto-Resume Contract:**
   - **Video Streaming (all browsers):** Persist `currentTime` + `ETag`; pause on WS disconnect/stall; seek and resume via `Range` on reconnect (provide tap-to-resume fallback when Safari/mobile blocks unmuted autoplay).
   - **Resumable Downloads (3-tier storage adapter in `web/src/client/download/`):**
-    1. **Chromium desktop:** File System Access API (`showSaveFilePicker`) streaming `Range` + `If-Range` chunks straight to disk.
-    2. **Safari 15.2+, Firefox 111+, mobile:** OPFS staging via Web Worker (`FileSystemSyncAccessHandle`), gated by `navigator.storage.estimate()` quota check. On completion, export to Downloads (with a **"Ready — Tap to Save"** fallback button if user-gesture policies block auto-save) and immediately delete the OPFS temp file.
-    3. **Quota exceeded / unsupported browser:** Fall back cleanly to native `<a download>` with a concise UI notice and a one-click retry banner if the Host disconnects.
+    1. **Chromium secure contexts (`showSaveFilePicker`):** Stream `Range` + `If-Range` + `X-HostShare-Transfer-ID` chunks straight to disk with strict single-flight per `fileId` (`AbortController`, generation counter for WS reconnect races, disabled progress state on Download buttons, and download tray layered above modals). Respect genuine human picker cancellations (`AbortError` >= 150 ms), but fall back cleanly to native streaming if a restricted webview/headless browser immediately aborts `< 150 ms`.
+    2. **Non-FSA browsers & non-HTTPS origins (Safari, Firefox, mobile, LAN/Tailscale IP):** Default to synchronous native `<a href="...?download=1" download>` streaming (zero `await`s before `a.click()`, zero JS RAM/Blob buffering) with double-click debounce and an offline retry action.
+    3. **Opt-in OPFS staging (`preferResumableFallback`):** Disabled by default and strictly capped (<= 50 MiB + quota headroom); pre-create the object URL in `finish()` so Save triggers `a.click()` synchronously, with a 60s cleanup delay before revoking/deleting the OPFS temp file.
   - **Mutation Safety:** If `If-Range` does not match on reconnect (`200 OK` / new `ETag`), discard stale partial bytes, notify the user, and offer restart from byte 0.
 
 ## 4. Network, Security & Access Seams
 
-- **NAT / Internet Access (M4 Target, Day-1 Seam):** Pluggable `TunnelProvider` interface + reverse-proxy ready HTTP server (LAN/direct out of the box; M4 adds Tailscale Funnel / Cloudflare Tunnel / BYO reverse proxy).
+- **NAT / Internet Access (`internal/transport`):** Pluggable `Transport` interface supporting `direct` (LAN / port-forward / BYO reverse proxy) and embedded `tsnet` (Private Tailnet P2P + optional Tailscale Funnel HTTPS `*.ts.net`). Do NOT add Cloudflare Tunnel.
 - **Proxy Trust:** Ignore `X-Forwarded-*` headers by default; honor them ONLY when requests originate from explicitly configured trusted proxy CIDRs or an active built-in tunnel adapter.
-- **Strict Admin Isolation:** `/admin` and `/api/v1/admin/*` MUST only accept direct loopback connections (`127.0.0.1` / `::1`) without forwarded headers, guarded by a per-launch local admin token/cookie. Never expose admin routes over LAN or tunnels.
+- **Strict Admin Isolation:** The Host Admin UI and `/admin/api/v1/*` MUST run strictly on a separate `127.0.0.1` loopback listener, completely isolated from the external client `Transport` listener. Never mount admin routes on external or `tsnet` listeners.
 - **Filesystem Root Jail:** Every shared-folder browse, thumbnail, and file-stream request MUST canonicalize paths (`filepath.Clean` + symlink resolution) and verify containment inside an approved shared root. Reject path traversal and escaping symlinks.
-- **Identity & Auth Seam:** Client usernames scope watched state and file requests. Host defines a custom "domain" name (workspace identity/slug) with optional `none` / `static` / `dynamic` (expiring/rotatable) password protection via an `Authenticator` interface.
+- **Identity & Auth Seam:** Client usernames scope watched state and file requests. Host defines a custom domain name with `open`, `static` (Argon2id), or `dynamic` (rotating code that MUST NOT disconnect active sessions or resumable downloads) access modes.
 
 ## 5. Repository Folder Structure
 
@@ -69,7 +71,8 @@ Operating contract for AI coding agents and human contributors working on this s
 │   ├── auth/                       # Sessions, client usernames, Host password gate (M4 hardened)
 │   ├── tray/                       # Lightweight OS tray icon + headless no-op adapter
 │   ├── autostart/                  # OS startup toggle (Windows/macOS/Linux build-tagged)
-│   └── tunnel/                     # Pluggable TunnelProvider interface & proxy trust helpers
+│   ├── transport/                  # Pluggable Transport (direct + embedded Tailscale tsnet)
+│   └── tunnel/                     # Proxy trust CIDR helpers & legacy TunnelProvider seam
 └── web/
     ├── embed.go                    # //go:embed dist/* bridge for Go single binary
     ├── index.html                  # App shell + Vite-native EVA-UI font links
@@ -115,11 +118,12 @@ $env:CGO_ENABLED="0"; go build ./cmd/host; Remove-Item Env:CGO_ENABLED
 
 ### Frontend (TypeScript / React / Vite — run inside `web/`)
 ```powershell
-npm run build
-npm test
+# On Windows PowerShell with default/restricted ExecutionPolicy, invoke npm.cmd instead of npm
+npm.cmd run build
+npm.cmd test
 ```
 
 ### Interactive Visual & End-to-End Verification
 - Run `/browser` against the live running Host binary to verify:
-  - **Client UI:** Desktop and mobile viewport layouts, file grid thumbnails/fallback cards, client-side sorting (Date, Size, Watched, Random), `<video>` Byte-Range seeking, 1-way file request submission, and disconnect/reconnect auto-pause & auto-resume.
-  - **Host Admin UI (`/admin`):** `<EvaShell>` isolation (zero bleed into Client routes), runtime theme switching (`original` / `modern` / `mono`), Vite-loaded typography, keyboard navigation, and real edge-case Host data (long filenames, 0-byte files, and high-digit transfer stats).
+  - **Client UI:** Desktop and mobile viewport layouts, file grid thumbnails/fallback cards, client-side sorting (Date, Size, Watched, Random), `<video>` Byte-Range seeking (`?intent=stream`), `.mkv` direct-download modal fallback (zero `<video>` probes), first-click downloads (`?download=1`) with zero duplicate chunk loops, 1-way file request submission, and disconnect/reconnect auto-pause & auto-resume.
+  - **Host Admin UI (isolated `127.0.0.1` listener):** `<EvaShell>` isolation (zero bleed into Client routes), runtime theme switching (`original` / `modern` / `mono`), Vite-loaded typography, keyboard navigation, deduplicated `STREAM` vs `DOWNLOAD` Audit Log rows, and real edge-case Host data (long filenames, 0-byte files, and high-digit transfer stats).

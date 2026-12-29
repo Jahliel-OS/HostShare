@@ -22,11 +22,11 @@ Use this procedure when preparing a new semantic version (`vX.Y.Z`) of HostShare
 - Run `git status --short` and verify there are no uncommitted source edits and no tracked/staged runtime artifacts (`*.db*`, `*.sqlite*`, `.hostshare-cache/`, `.hostshare-tsnet/`, `.env*`, compiled binaries, or secrets).
 
 ### 2. Run Frontend & Go Verification Suites
-Run inside `web/`:
+Run inside `web/` (on Windows PowerShell with default/restricted ExecutionPolicy, invoke `npm.cmd` instead of `npm` to avoid blocked `npm.ps1`):
 ```powershell
-npm ci
-npm test
-npm run build
+npm.cmd ci
+npm.cmd test
+npm.cmd run build
 ```
 
 Run from repository root:
@@ -42,6 +42,8 @@ $env:CGO_ENABLED="0"; go build ./...; Remove-Item Env:CGO_ENABLED
 - Verify entries match actual commits since the previous tag (`git log <prev-tag>..HEAD --oneline`).
 
 ### 4. Validate GoReleaser Config & Cross-Platform Builds
+- Verify `.goreleaser.yaml` keeps `before.hooks` entries as plain YAML strings (e.g. `- npm --prefix web run build`)—GoReleaser v2 OSS rejects map entries (`cannot unmarshal !!map into string`).
+
 If `goreleaser` is installed:
 ```powershell
 goreleaser check
@@ -67,10 +69,11 @@ Remove-Item Env:CGO_ENABLED, Env:GOOS, Env:GOARCH -ErrorAction SilentlyContinue
 ```
 
 ### 5. Output Manual Tag & Push Commands
-After all checks pass, present the exact commands below (with `vX.Y.Z` filled in) for the user to review and execute manually, triggering `.github/workflows/release.yml`:
+After all checks pass, ensure code changes are committed with Conventional Commit prefixes (`feat:`, `fix:`, or `sec:`) **separately** from `chore(release): prepare vX.Y.Z` so `.goreleaser.yaml`'s changelog filter (`exclude: ^chore\(release\):`) includes them in GitHub Release notes. Present the exact commands below (with `vX.Y.Z` filled in) for the user to review and execute manually, triggering `.github/workflows/release.yml`:
 
 ```bash
 git status
+# Commit any pending code changes first with feat:/fix:/sec: so GoReleaser includes them in release notes
 git add CHANGELOG.md
 git commit -m "chore(release): prepare vX.Y.Z"
 git tag -a vX.Y.Z -m "Release vX.Y.Z"
