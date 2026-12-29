@@ -7,22 +7,44 @@ import {
   estimateAvailableQuotaBytes,
   hasEnoughOPFSQuota,
   isOPFSSupported,
+  MAX_OPFS_FILE_BYTES,
 } from './opfs';
-import type {
-  BrowserCapabilities,
-  DownloadSink,
-  DownloadTask,
-  DownloadTier,
-  FetchLike,
+import {
+  isActiveDownloadStatus,
+  type BrowserCapabilities,
+  type DownloadSink,
+  type DownloadTask,
+  type DownloadTier,
+  type FetchLike,
 } from './types';
 
 export const DEFAULT_CHUNK_BYTES = 1024 * 1024; // 1 MiB chunks
+export const TRANSFER_ID_HEADER = 'X-HostShare-Transfer-ID';
+const DEFAULT_NATIVE_COOLDOWN_MS = 1500;
+const DEFAULT_FSA_INSTANT_ABORT_MS = 150;
 
-export function selectDownloadTier(caps: BrowserCapabilities, sizeBytes: number): DownloadTier {
+/**
+ * Selects the download engine tier.
+ * - Chromium secure contexts with File System Access API stream chunks directly to disk ('fsa').
+ * - Browsers without FSA (Safari, Firefox, mobile, or non-HTTPS LAN/Tailscale IP origins)
+ *   default to native browser streaming ('native') so PDFs and multi-GB videos save reliably
+ *   with zero JS memory overhead.
+ * - Opt-in OPFS staging ('opfs') is strictly capped to small files (<= 50 MiB) with quota headroom.
+ */
+export function selectDownloadTier(
+  caps: BrowserCapabilities,
+  sizeBytes: number,
+  preferResumableFallback = false,
+): DownloadTier {
   if (caps.hasFSA) {
     return 'fsa';
   }
-  if (caps.hasOPFS && hasEnoughOPFSQuota(sizeBytes, caps.availableQuotaBytes)) {
+  if (
+    preferResumableFallback &&
+    caps.hasOPFS &&
+    sizeBytes <= MAX_OPFS_FILE_BYTES &&
+    hasEnoughOPFSQuota(sizeBytes, caps.availableQuotaBytes)
+  ) {
     return 'opfs';
   }
   return 'native';
@@ -30,6 +52,10 @@ export function selectDownloadTier(caps: BrowserCapabilities, sizeBytes: number)
 
 export interface DownloadManagerOptions {
   chunkSizeBytes?: number;
+  preferResumableFallback?: boolean;
+  nativeClickCooldownMs?: number;
+  fsaInstantAbortMs?: number;
+  now?: () => number;
   fetchImpl?: FetchLike;
   detectCapabilities?: () => Promise<BrowserCapabilities>;
   createSink?: (tier: DownloadTier, taskId: string, file: FileItem) => Promise<DownloadSink>;
@@ -43,12 +69,18 @@ interface ActiveEntry {
   sink: DownloadSink | null;
   controller: AbortController | null;
   running: boolean;
+  pumpGen: number;
+  pendingResume: boolean;
 }
 
 export class DownloadManager {
   private readonly chunkSize: number;
+  private readonly preferResumableFallback: boolean;
+  private readonly nativeClickCooldownMs: number;
+  private readonly fsaInstantAbortMs: number;
+  private readonly now: () => number;
   private readonly fetchImpl: FetchLike;
-  private readonly detectCapabilities: () => Promise<BrowserCapabilities>;
+  private readonly customDetect?: () => Promise<BrowserCapabilities>;
   private readonly createSink: (
     tier: DownloadTier,
     taskId: string,
@@ -59,19 +91,20 @@ export class DownloadManager {
   private readonly onChange: (tasks: DownloadTask[]) => void;
 
   private readonly entries = new Map<string, ActiveEntry>();
+  private readonly startingFileIds = new Set<string>();
+  private readonly lastNativeStartByFileId = new Map<string, number>();
+  private fsaBlocked = false;
   private hostOnline = true;
   private seq = 0;
 
   constructor(opts: DownloadManagerOptions) {
     this.chunkSize = opts.chunkSizeBytes ?? DEFAULT_CHUNK_BYTES;
+    this.preferResumableFallback = opts.preferResumableFallback ?? false;
+    this.nativeClickCooldownMs = opts.nativeClickCooldownMs ?? DEFAULT_NATIVE_COOLDOWN_MS;
+    this.fsaInstantAbortMs = opts.fsaInstantAbortMs ?? DEFAULT_FSA_INSTANT_ABORT_MS;
+    this.now = opts.now ?? (() => Date.now());
     this.fetchImpl = opts.fetchImpl ?? ((input, init) => fetch(input, init));
-    this.detectCapabilities =
-      opts.detectCapabilities ??
-      (async () => ({
-        hasFSA: isFSASupported(),
-        hasOPFS: isOPFSSupported(),
-        availableQuotaBytes: await estimateAvailableQuotaBytes(),
-      }));
+    this.customDetect = opts.detectCapabilities;
     this.createSink =
       opts.createSink ??
       (async (tier, taskId, file) => {
@@ -99,7 +132,12 @@ export class DownloadManager {
         if (entry.task.status === 'downloading') {
           entry.task.status = 'paused_offline';
           entry.task.notice = 'Host offline — download paused and will resume automatically.';
-          entry.controller?.abort();
+          this.abortEntry(entry);
+          changed = true;
+        } else if (entry.task.tier === 'native' && entry.task.status === 'completed') {
+          entry.task.status = 'paused_offline';
+          entry.task.notice =
+            'Host offline — tap Retry once Host is back online if your browser download was interrupted.';
           changed = true;
         }
       }
@@ -110,85 +148,181 @@ export class DownloadManager {
     }
 
     if (!wasOnline && online) {
+      let changed = false;
       for (const entry of this.entries.values()) {
         if (entry.task.status === 'paused_offline' && entry.task.tier !== 'native') {
           entry.task.status = 'downloading';
           entry.task.notice = undefined;
-          this.emit();
+          changed = true;
           void this.pump(entry);
         }
+      }
+      if (changed) {
+        this.emit();
       }
     }
   }
 
   async startDownload(file: FileItem): Promise<string | null> {
-    const caps = await this.detectCapabilities();
-    let tier = selectDownloadTier(caps, file.size_bytes);
+    // Single-flight guard: never allow duplicate active or in-flight transfers for the same fileId.
+    const existing = this.findEntryByFileId(file.id);
+    if (this.startingFileIds.has(file.id)) {
+      return existing?.task.id ?? null;
+    }
+    if (existing && isActiveDownloadStatus(existing.task.status)) {
+      return existing.task.id;
+    }
+    if (
+      existing &&
+      existing.task.tier === 'native' &&
+      existing.task.status === 'completed' &&
+      this.now() - (this.lastNativeStartByFileId.get(file.id) ?? 0) < this.nativeClickCooldownMs
+    ) {
+      return existing.task.id;
+    }
+
+    // Production synchronous fast path: when FSA is unavailable (or blocked by webview/policy)
+    // and OPFS is not opted in, trigger native <a href="...?download=1" download> synchronously
+    // inside the click handler with zero awaits so Safari/Firefox/mobile never lose user activation.
+    if (!this.customDetect && (!isFSASupported() || this.fsaBlocked) && !this.preferResumableFallback) {
+      return this.launchNativeTask(file, existing);
+    }
+
     const taskId = `dl-${++this.seq}-${file.id.slice(0, 8)}`;
-
-    let sink: DownloadSink | null = null;
-    if (tier === 'fsa' || tier === 'opfs') {
-      try {
-        sink = await this.createSink(tier, taskId, file);
-      } catch (err: unknown) {
-        // User explicitly cancelled the native save-file picker: do not fall back unexpectedly.
-        if (tier === 'fsa' && isAbortError(err)) {
-          return null;
-        }
-        // Fallback smoothly from FSA -> OPFS -> Native if API is blocked or fails.
-        if (tier === 'fsa' && caps.hasOPFS && hasEnoughOPFSQuota(file.size_bytes, caps.availableQuotaBytes)) {
-          try {
-            tier = 'opfs';
-            sink = await this.createSink('opfs', taskId, file);
-          } catch {
-            tier = 'native';
-            sink = null;
-          }
-        } else {
-          tier = 'native';
-          sink = null;
-        }
-      }
+    this.startingFileIds.add(file.id);
+    if (existing) {
+      this.entries.delete(existing.task.id);
     }
 
-    if (tier === 'native' || sink === null) {
-      const task: DownloadTask = {
-        id: taskId,
-        file,
-        tier: 'native',
-        status: this.hostOnline ? 'completed' : 'paused_offline',
-        bytesReceived: this.hostOnline ? file.size_bytes : 0,
-        totalBytes: file.size_bytes,
-        etag: file.etag,
-        notice:
-          'Using native browser download (storage quota exceeded or resumable disk API unavailable).',
-      };
-      this.entries.set(taskId, { task, sink: null, controller: null, running: false });
-      this.emit();
-      if (this.hostOnline) {
-        this.triggerNative(fileContentUrl(file.id, true), file.name);
-      }
-      return taskId;
-    }
-
-    const task: DownloadTask = {
+    const placeholderTask: DownloadTask = {
       id: taskId,
       file,
-      tier,
-      status: this.hostOnline ? 'downloading' : 'paused_offline',
+      tier: 'fsa',
+      status: 'starting',
       bytesReceived: 0,
       totalBytes: file.size_bytes,
       etag: file.etag,
-      notice: this.hostOnline ? undefined : 'Host offline — waiting to start download.',
+      notice: 'Preparing download...',
     };
-    const entry: ActiveEntry = { task, sink, controller: null, running: false };
-    this.entries.set(taskId, entry);
+    const placeholderEntry: ActiveEntry = {
+      task: placeholderTask,
+      sink: null,
+      controller: null,
+      running: false,
+      pumpGen: 0,
+      pendingResume: false,
+    };
+    this.entries.set(taskId, placeholderEntry);
     this.emit();
 
-    if (this.hostOnline) {
-      void this.pump(entry);
+    try {
+      let tier: DownloadTier;
+      let caps: BrowserCapabilities;
+
+      if (this.customDetect) {
+        caps = await this.customDetect();
+        if (this.fsaBlocked) {
+          caps = { ...caps, hasFSA: false };
+        }
+        tier = selectDownloadTier(caps, file.size_bytes, this.preferResumableFallback);
+      } else if (isFSASupported() && !this.fsaBlocked) {
+        // Call showSaveFilePicker immediately without awaiting storage.estimate() first.
+        caps = { hasFSA: true, hasOPFS: false, availableQuotaBytes: null };
+        tier = 'fsa';
+      } else {
+        const hasOPFS = isOPFSSupported();
+        const availableQuotaBytes =
+          hasOPFS && file.size_bytes <= MAX_OPFS_FILE_BYTES
+            ? await estimateAvailableQuotaBytes()
+            : null;
+        caps = { hasFSA: false, hasOPFS, availableQuotaBytes };
+        tier = selectDownloadTier(caps, file.size_bytes, this.preferResumableFallback);
+      }
+
+      if (!this.entries.has(taskId)) {
+        return null;
+      }
+
+      let sink: DownloadSink | null = null;
+      if (tier === 'fsa' || tier === 'opfs') {
+        const sinkStartMs = this.now();
+        try {
+          sink = await this.createSink(tier, taskId, file);
+        } catch (err: unknown) {
+          const elapsedMs = this.now() - sinkStartMs;
+          // Respect genuine human cancellation in an OS Save-As dialog (>= fsaInstantAbortMs).
+          // An immediate AbortError (< fsaInstantAbortMs) indicates a restricted browser/webview
+          // programmatically suppressed showSaveFilePicker — fall back cleanly to native streaming.
+          if (tier === 'fsa' && isAbortError(err) && elapsedMs >= this.fsaInstantAbortMs) {
+            this.entries.delete(taskId);
+            this.emit();
+            return null;
+          }
+          if (tier === 'fsa' && isAbortError(err)) {
+            this.fsaBlocked = true;
+          }
+          if (
+            tier === 'fsa' &&
+            this.preferResumableFallback &&
+            caps.hasOPFS &&
+            file.size_bytes <= MAX_OPFS_FILE_BYTES &&
+            hasEnoughOPFSQuota(file.size_bytes, caps.availableQuotaBytes)
+          ) {
+            try {
+              tier = 'opfs';
+              sink = await this.createSink('opfs', taskId, file);
+            } catch {
+              tier = 'native';
+              sink = null;
+            }
+          } else {
+            tier = 'native';
+            sink = null;
+          }
+        }
+      }
+
+      if (!this.entries.has(taskId)) {
+        if (sink) {
+          try {
+            await sink.abort();
+          } catch {
+            // Ignore cleanup failure if task was cancelled while opening sink.
+          }
+        }
+        return null;
+      }
+
+      if (tier === 'native' || sink === null) {
+        this.configureNativeEntry(placeholderEntry, file);
+        this.emit();
+        if (this.hostOnline) {
+          this.lastNativeStartByFileId.set(file.id, this.now());
+          this.triggerNative(fileContentUrl(file.id, 'download'), file.name);
+        }
+        return taskId;
+      }
+
+      placeholderEntry.task = {
+        id: taskId,
+        file,
+        tier,
+        status: this.hostOnline ? 'downloading' : 'paused_offline',
+        bytesReceived: 0,
+        totalBytes: file.size_bytes,
+        etag: file.etag,
+        notice: this.hostOnline ? undefined : 'Host offline — waiting to start download.',
+      };
+      placeholderEntry.sink = sink;
+      this.emit();
+
+      if (this.hostOnline) {
+        void this.pump(placeholderEntry);
+      }
+      return taskId;
+    } finally {
+      this.startingFileIds.delete(file.id);
     }
-    return taskId;
   }
 
   pauseForAuth(): void {
@@ -198,7 +332,7 @@ export class DownloadManager {
         entry.task.status = 'paused_auth';
         entry.task.notice =
           'Session expired or revoked — sign in again to resume from saved offset.';
-        entry.controller?.abort();
+        this.abortEntry(entry);
         changed = true;
       }
     }
@@ -208,20 +342,24 @@ export class DownloadManager {
   }
 
   resumeAfterAuth(): void {
+    let changed = false;
     for (const entry of this.entries.values()) {
       if (entry.task.status === 'paused_auth' && entry.task.tier !== 'native') {
         if (!this.hostOnline) {
           entry.task.status = 'paused_offline';
           entry.task.notice = 'Host offline — will resume automatically once back online.';
-          this.emit();
+          changed = true;
           continue;
         }
         entry.task.status = 'downloading';
         entry.task.notice = undefined;
         entry.task.errorMessage = undefined;
-        this.emit();
+        changed = true;
         void this.pump(entry);
       }
+    }
+    if (changed) {
+      this.emit();
     }
   }
 
@@ -231,7 +369,7 @@ export class DownloadManager {
       return;
     }
     entry.task.status = 'paused_user';
-    entry.controller?.abort();
+    this.abortEntry(entry);
     this.emit();
   }
 
@@ -241,9 +379,17 @@ export class DownloadManager {
       return;
     }
     if (entry.task.tier === 'native') {
-      this.triggerNative(fileContentUrl(entry.task.file.id, true), entry.task.file.name);
+      if (!this.hostOnline) {
+        entry.task.status = 'paused_offline';
+        entry.task.notice = 'Host offline — tap Retry once Host is back online.';
+        this.emit();
+        return;
+      }
+      this.lastNativeStartByFileId.set(entry.task.file.id, this.now());
+      this.triggerNative(fileContentUrl(entry.task.file.id, 'download'), entry.task.file.name);
       entry.task.status = 'completed';
       entry.task.bytesReceived = entry.task.totalBytes;
+      entry.task.notice = 'Download handed off to your browser.';
       this.emit();
       return;
     }
@@ -293,7 +439,9 @@ export class DownloadManager {
     if (!entry) {
       return;
     }
-    entry.controller?.abort();
+    this.abortEntry(entry);
+    this.entries.delete(taskId);
+    this.emit();
     if (entry.sink) {
       try {
         await entry.sink.abort();
@@ -301,24 +449,104 @@ export class DownloadManager {
         // Ignore cleanup failures on cancel.
       }
     }
-    this.entries.delete(taskId);
+  }
+
+  private launchNativeTask(file: FileItem, existing: ActiveEntry | undefined): string {
+    if (existing) {
+      this.entries.delete(existing.task.id);
+    }
+    const taskId = `dl-${++this.seq}-${file.id.slice(0, 8)}`;
+    const entry: ActiveEntry = {
+      task: {
+        id: taskId,
+        file,
+        tier: 'native',
+        status: 'completed',
+        bytesReceived: 0,
+        totalBytes: file.size_bytes,
+        etag: file.etag,
+      },
+      sink: null,
+      controller: null,
+      running: false,
+      pumpGen: 0,
+      pendingResume: false,
+    };
+    this.configureNativeEntry(entry, file);
+    this.entries.set(taskId, entry);
     this.emit();
+
+    if (this.hostOnline) {
+      this.lastNativeStartByFileId.set(file.id, this.now());
+      this.triggerNative(fileContentUrl(file.id, 'download'), file.name);
+    }
+    return taskId;
+  }
+
+  private configureNativeEntry(entry: ActiveEntry, file: FileItem): void {
+    entry.sink = null;
+    entry.task = {
+      id: entry.task.id,
+      file,
+      tier: 'native',
+      status: this.hostOnline ? 'completed' : 'paused_offline',
+      bytesReceived: this.hostOnline ? file.size_bytes : 0,
+      totalBytes: file.size_bytes,
+      etag: file.etag,
+      notice: this.hostOnline
+        ? 'Download handed off to your browser (streams straight to disk).'
+        : 'Host offline — tap Retry once Host is back online.',
+    };
+  }
+
+  private findEntryByFileId(fileId: string): ActiveEntry | undefined {
+    for (const entry of this.entries.values()) {
+      if (entry.task.file.id === fileId) {
+        return entry;
+      }
+    }
+    return undefined;
+  }
+
+  private abortEntry(entry: ActiveEntry): void {
+    entry.pumpGen += 1;
+    entry.pendingResume = false;
+    entry.controller?.abort();
+    entry.controller = null;
   }
 
   private async pump(entry: ActiveEntry): Promise<void> {
-    if (entry.running || !entry.sink) {
+    if (!entry.sink) {
       return;
     }
+    if (entry.running) {
+      // Previous aborted pump is still unwinding; queue a single clean handoff instead of spawning a second loop.
+      entry.pendingResume = true;
+      return;
+    }
+    entry.pendingResume = false;
     entry.running = true;
+    const gen = entry.pumpGen;
+
+    const isStale = (): boolean =>
+      gen !== entry.pumpGen ||
+      !this.entries.has(entry.task.id) ||
+      entry.task.status !== 'downloading';
 
     try {
-      const url = fileContentUrl(entry.task.file.id, true);
+      const url = fileContentUrl(entry.task.file.id, 'download');
 
       // Handle 0-byte files cleanly without issuing an invalid Range header.
       if (entry.task.totalBytes === 0) {
         const controller = new AbortController();
         entry.controller = controller;
-        const resp = await this.fetchImpl(url, { signal: controller.signal });
+        const resp = await this.fetchImpl(url, {
+          headers: { [TRANSFER_ID_HEADER]: entry.task.id },
+          signal: controller.signal,
+        });
+        if (isStale()) {
+          return;
+        }
         if (resp.status === 401) {
           entry.task.status = 'paused_auth';
           entry.task.notice =
@@ -331,6 +559,9 @@ export class DownloadManager {
           throw new Error(`HTTP ${resp.status}`);
         }
         const savedImmediately = await entry.sink.finish();
+        if (isStale()) {
+          return;
+        }
         entry.task.status = savedImmediately ? 'completed' : 'ready_to_save';
         entry.task.notice = savedImmediately
           ? 'Download complete.'
@@ -340,7 +571,7 @@ export class DownloadManager {
       }
 
       while (entry.task.bytesReceived < entry.task.totalBytes) {
-        if (!this.hostOnline || entry.task.status !== 'downloading') {
+        if (!this.hostOnline || isStale()) {
           return;
         }
         const start = entry.task.bytesReceived;
@@ -356,14 +587,14 @@ export class DownloadManager {
             headers: {
               Range: `bytes=${start}-${end}`,
               'If-Range': entry.task.etag,
+              [TRANSFER_ID_HEADER]: entry.task.id,
             },
             signal: controller.signal,
           });
         } catch (err: unknown) {
-          if (isManuallyPaused(entry) || !this.entries.has(entry.task.id)) {
+          if (isStale() || isManuallyPaused(entry)) {
             return;
           }
-          // Network or abort error while Host dropped -> pause cleanly and retain byte offset.
           entry.task.status = 'paused_offline';
           entry.task.notice =
             'Host offline — download paused and will resume automatically.';
@@ -371,6 +602,10 @@ export class DownloadManager {
             entry.task.notice = 'Connection interrupted — waiting for Host to resume.';
           }
           this.emit();
+          return;
+        }
+
+        if (isStale()) {
           return;
         }
 
@@ -406,12 +641,16 @@ export class DownloadManager {
         try {
           buf = await resp.arrayBuffer();
         } catch {
-          if (isManuallyPaused(entry) || !this.entries.has(entry.task.id)) {
+          if (isStale() || isManuallyPaused(entry)) {
             return;
           }
           entry.task.status = 'paused_offline';
           entry.task.notice = 'Host offline — download paused and will resume automatically.';
           this.emit();
+          return;
+        }
+
+        if (isStale()) {
           return;
         }
 
@@ -424,11 +663,21 @@ export class DownloadManager {
         }
 
         await entry.sink.write(start, bytes);
+        if (isStale()) {
+          return;
+        }
         entry.task.bytesReceived = start + bytes.byteLength;
         this.emit();
       }
 
+      if (isStale()) {
+        return;
+      }
+
       const savedImmediately = await entry.sink.finish();
+      if (gen !== entry.pumpGen || !this.entries.has(entry.task.id)) {
+        return;
+      }
       entry.task.status = savedImmediately ? 'completed' : 'ready_to_save';
       entry.task.notice = savedImmediately
         ? 'Download complete.'
@@ -436,6 +685,7 @@ export class DownloadManager {
       this.emit();
     } catch (err: unknown) {
       if (
+        gen !== entry.pumpGen ||
         entry.task.status === 'paused_user' ||
         entry.task.status === 'paused_offline' ||
         entry.task.status === 'paused_auth'
@@ -446,8 +696,19 @@ export class DownloadManager {
       entry.task.errorMessage = err instanceof Error ? err.message : 'Download failed';
       this.emit();
     } finally {
-      entry.controller = null;
+      if (gen === entry.pumpGen) {
+        entry.controller = null;
+      }
       entry.running = false;
+      if (
+        entry.pendingResume &&
+        this.hostOnline &&
+        this.entries.has(entry.task.id) &&
+        entry.task.status === 'downloading'
+      ) {
+        entry.pendingResume = false;
+        void this.pump(entry);
+      }
     }
   }
 

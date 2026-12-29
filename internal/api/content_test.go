@@ -258,3 +258,92 @@ func TestEmptyCatalogReturnsJSONArrayNotNull(t *testing.T) {
 		t.Fatalf("expected 200 + [], got status=%d body=%q", resp.StatusCode, string(body))
 	}
 }
+
+func TestDownloadQueryParamAndRFC5987ContentDisposition(t *testing.T) {
+	dir := t.TempDir()
+	shareDir := filepath.Join(dir, "shared")
+	if err := os.MkdirAll(shareDir, 0o755); err != nil {
+		t.Fatalf("mkdir share: %v", err)
+	}
+
+	samples := map[string][]byte{
+		"Dragon Ball 346.pdf":                                  []byte("%PDF-1.4\n%fake pdf bytes\n"),
+		"Urusei Yatsura Ova 06.mkv":                            []byte("\x1a\x45\xdf\xa3fake-mkv-bytes"),
+		"Avengers.Endgame.2019.1080p.BluRay.x264-[YTS.LT].mp4": bytes.Repeat([]byte("mp4data"), 64),
+	}
+	for name, content := range samples {
+		if err := os.WriteFile(filepath.Join(shareDir, name), content, 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+	}
+
+	h := startTestHost(t, filepath.Join(dir, "host.db"), shareDir, filepath.Join(dir, "thumbs"), "my-host", time.Second)
+	defer h.shutdown(t)
+
+	resp, err := http.Get(h.baseURL + "/api/v1/files")
+	if err != nil {
+		t.Fatalf("GET /api/v1/files: %v", err)
+	}
+	var items []api.FileItemDTO
+	if err := json.NewDecoder(resp.Body).Decode(&items); err != nil {
+		_ = resp.Body.Close()
+		t.Fatalf("decode files: %v", err)
+	}
+	_ = resp.Body.Close()
+
+	byName := make(map[string]api.FileItemDTO, len(items))
+	for _, it := range items {
+		byName[it.Name] = it
+	}
+
+	checks := []struct {
+		fileName       string
+		query          string
+		wantPrefix     string
+		wantEncodedSub string
+	}{
+		{"Dragon Ball 346.pdf", "?download=1", "attachment;", "filename*=UTF-8''Dragon%20Ball%20346.pdf"},
+		{"Urusei Yatsura Ova 06.mkv", "?download=1", "attachment;", "filename*=UTF-8''Urusei%20Yatsura%20Ova%2006.mkv"},
+		{"Urusei Yatsura Ova 06.mkv", "?intent=stream", "attachment;", "filename*=UTF-8''Urusei%20Yatsura%20Ova%2006.mkv"},
+		{
+			"Avengers.Endgame.2019.1080p.BluRay.x264-[YTS.LT].mp4",
+			"?download=1",
+			"attachment;",
+			"filename*=UTF-8''Avengers.Endgame.2019.1080p.BluRay.x264-%5BYTS.LT%5D.mp4",
+		},
+		{
+			"Avengers.Endgame.2019.1080p.BluRay.x264-[YTS.LT].mp4",
+			"?intent=download",
+			"attachment;",
+			"filename*=UTF-8''Avengers.Endgame.2019.1080p.BluRay.x264-%5BYTS.LT%5D.mp4",
+		},
+		{
+			"Avengers.Endgame.2019.1080p.BluRay.x264-[YTS.LT].mp4",
+			"?intent=stream",
+			"inline;",
+			"filename*=UTF-8''Avengers.Endgame.2019.1080p.BluRay.x264-%5BYTS.LT%5D.mp4",
+		},
+	}
+
+	for _, tc := range checks {
+		item, ok := byName[tc.fileName]
+		if !ok {
+			t.Fatalf("file %q not indexed", tc.fileName)
+		}
+		r, err := http.Get(h.baseURL + "/api/v1/files/" + item.ID + "/content" + tc.query)
+		if err != nil {
+			t.Fatalf("GET %s%s: %v", tc.fileName, tc.query, err)
+		}
+		_, _ = io.Copy(io.Discard, r.Body)
+		_ = r.Body.Close()
+
+		cd := r.Header.Get("Content-Disposition")
+		if !strings.HasPrefix(cd, tc.wantPrefix) || !strings.Contains(cd, tc.wantEncodedSub) {
+			t.Errorf("GET %s%s Content-Disposition = %q, want prefix %q and %q",
+				tc.fileName, tc.query, cd, tc.wantPrefix, tc.wantEncodedSub)
+		}
+		if r.Header.Get("X-Content-Type-Options") != "nosniff" {
+			t.Errorf("GET %s%s missing X-Content-Type-Options: nosniff", tc.fileName, tc.query)
+		}
+	}
+}

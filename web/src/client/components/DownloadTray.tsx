@@ -88,13 +88,17 @@ export function DownloadTray({
                         Pause
                       </button>
                     )}
-                    {(task.status === 'paused_user' || task.status === 'error') && (
+                    {(task.status === 'paused_user' ||
+                      task.status === 'error' ||
+                      (task.tier === 'native' &&
+                        (task.status === 'paused_offline' || connection === 'offline'))) && (
                       <button
                         type="button"
                         className="hs-btn hs-btn-primary hs-btn-sm"
+                        disabled={connection === 'offline'}
                         onClick={() => onResume(task.id)}
                       >
-                        Resume
+                        {task.tier === 'native' ? 'Retry' : 'Resume'}
                       </button>
                     )}
                     {task.status === 'ready_to_save' && (

@@ -3,6 +3,7 @@ package catalog_test
 import (
 	"context"
 	"errors"
+	"mime"
 	"os"
 	"path/filepath"
 	"strings"
@@ -91,24 +92,50 @@ func TestResolveSafePathBlocksEscapes(t *testing.T) {
 
 func TestSafeContentDispositionPolicy(t *testing.T) {
 	tests := []struct {
-		name          string
-		mimeType      string
-		forceDownload bool
-		wantPrefix    string
+		name           string
+		mimeType       string
+		forceDownload  bool
+		wantPrefix     string
+		wantRFC5987Sub string
 	}{
-		{"movie.mp4", "video/mp4", false, "inline"},
-		{"photo.webp", "image/webp", false, "inline"},
-		{"movie.mp4", "video/mp4", true, "attachment"},
-		{"vector.svg", "image/svg+xml", false, "attachment"},
-		{"evil.html", "text/html", false, "attachment"},
-		{"notes.txt", "text/plain", false, "attachment"},
-		{"archive.zip", "application/zip", false, "attachment"},
+		{"movie.mp4", "video/mp4", false, "inline", "filename*=UTF-8''movie.mp4"},
+		{"photo.webp", "image/webp", false, "inline", "filename*=UTF-8''photo.webp"},
+		{"movie.mp4", "video/mp4", true, "attachment", "filename*=UTF-8''movie.mp4"},
+		{"Urusei Yatsura Ova 06.mkv", "video/x-matroska", false, "attachment", "filename*=UTF-8''Urusei%20Yatsura%20Ova%2006.mkv"},
+		{"Urusei Yatsura Ova 06.mkv", "video/x-matroska", true, "attachment", "filename*=UTF-8''Urusei%20Yatsura%20Ova%2006.mkv"},
+		{"Dragon Ball 346.pdf", "application/pdf", true, "attachment", "filename*=UTF-8''Dragon%20Ball%20346.pdf"},
+		{
+			"Avengers.Endgame.2019.1080p.BluRay.x264-[YTS.LT].mp4",
+			"video/mp4",
+			true,
+			"attachment",
+			"filename*=UTF-8''Avengers.Endgame.2019.1080p.BluRay.x264-%5BYTS.LT%5D.mp4",
+		},
+		{"café [1].pdf", "application/pdf", true, "attachment", "filename*=UTF-8''caf%C3%A9%20%5B1%5D.pdf"},
+		{"vector.svg", "image/svg+xml", false, "attachment", "filename*=UTF-8''vector.svg"},
+		{"evil.html", "text/html", false, "attachment", "filename*=UTF-8''evil.html"},
+		{"notes.txt", "text/plain", false, "attachment", "filename*=UTF-8''notes.txt"},
+		{"archive.zip", "application/zip", false, "attachment", "filename*=UTF-8''archive.zip"},
 	}
 	for _, tc := range tests {
 		got := catalog.SafeContentDisposition(tc.name, tc.mimeType, tc.forceDownload)
-		if !strings.HasPrefix(got, tc.wantPrefix) {
+		if !strings.HasPrefix(got, tc.wantPrefix+";") {
 			t.Errorf("SafeContentDisposition(%q, %q, %v) = %q, want prefix %q",
 				tc.name, tc.mimeType, tc.forceDownload, got, tc.wantPrefix)
+		}
+		if !strings.Contains(got, `filename="`) {
+			t.Errorf("SafeContentDisposition(%q) missing ASCII fallback filename parameter: %q", tc.name, got)
+		}
+		if !strings.Contains(got, tc.wantRFC5987Sub) {
+			t.Errorf("SafeContentDisposition(%q) = %q, want substring %q", tc.name, got, tc.wantRFC5987Sub)
+		}
+		mediaType, params, err := mime.ParseMediaType(got)
+		if err != nil {
+			t.Errorf("mime.ParseMediaType(%q) failed: %v", got, err)
+			continue
+		}
+		if mediaType != tc.wantPrefix || params["filename"] != tc.name {
+			t.Errorf("parsed Content-Disposition = (%q, %q), want (%q, %q)", mediaType, params["filename"], tc.wantPrefix, tc.name)
 		}
 	}
 }

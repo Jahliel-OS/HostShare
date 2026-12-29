@@ -307,6 +307,18 @@ export function ClientApp() {
     void downloadManagerRef.current?.startDownload(file);
   }, []);
 
+  const handleSaveReady = useCallback((taskId: string) => {
+    void downloadManagerRef.current?.saveReadyDownload(taskId);
+  }, []);
+
+  const downloadByFileId = useMemo(() => {
+    const map = new Map<string, DownloadTask>();
+    for (const task of downloadTasks) {
+      map.set(task.file.id, task);
+    }
+    return map;
+  }, [downloadTasks]);
+
   const visibleFiles = useMemo(() => {
     const q = query.trim().toLowerCase();
     const filtered = q ? files.filter((f) => f.name.toLowerCase().includes(q)) : files;
@@ -399,9 +411,11 @@ export function ClientApp() {
                     key={file.id}
                     file={file}
                     watched={watchedMap[file.id]}
+                    downloadTask={downloadByFileId.get(file.id)}
                     hostOnline={hostOnline}
                     onOpen={setActiveFile}
                     onDownload={handleStartDownload}
+                    onSaveReady={handleSaveReady}
                     onToggleWatched={handleToggleWatched}
                   />
                 ))}
@@ -413,9 +427,11 @@ export function ClientApp() {
             <MediaModal
               file={activeFile}
               watched={watchedMap[activeFile.id]}
+              downloadTask={downloadByFileId.get(activeFile.id)}
               connection={connection}
               onClose={() => setActiveFile(null)}
               onDownload={handleStartDownload}
+              onSaveReady={handleSaveReady}
               onSaveProgress={handleSaveProgress}
             />
           )}

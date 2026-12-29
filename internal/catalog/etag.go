@@ -46,16 +46,15 @@ var extensionMimeMap = map[string]string{
 }
 
 var inlineAllowedMimes = map[string]struct{}{
-	"video/mp4":        {},
-	"video/webm":       {},
-	"video/ogg":        {},
-	"video/quicktime":  {},
-	"video/x-matroska": {},
-	"image/jpeg":       {},
-	"image/png":        {},
-	"image/gif":        {},
-	"image/webp":       {},
-	"image/avif":       {},
+	"video/mp4":       {},
+	"video/webm":      {},
+	"video/ogg":       {},
+	"video/quicktime": {},
+	"image/jpeg":      {},
+	"image/png":       {},
+	"image/gif":       {},
+	"image/webp":      {},
+	"image/avif":      {},
 }
 
 // ComputeETag derives a deterministic strong HTTP ETag from file ID, size, mtime,
@@ -153,19 +152,17 @@ func IsPureGoThumbImage(mimeType string) bool {
 	}
 }
 
-// SafeContentDisposition builds a safe Content-Disposition header value.
-// Only allowlisted video/image MIME types are served inline unless forceDownload is set.
+// SafeContentDisposition builds a safe RFC 6266 / RFC 5987 Content-Disposition header value.
+// Only allowlisted browser-playable video/image MIME types are served inline unless forceDownload is set.
 func SafeContentDisposition(filename, mimeType string, forceDownload bool) string {
 	cleanName := sanitizeFilename(filename)
 	disposition := "attachment"
 	if !forceDownload && IsInlineAllowed(mimeType) {
 		disposition = "inline"
 	}
-	formatted := mime.FormatMediaType(disposition, map[string]string{"filename": cleanName})
-	if formatted == "" {
-		return disposition + `; filename="download"`
-	}
-	return formatted
+	asciiFallback := asciiFilenameFallback(cleanName)
+	encodedUTF8 := encodeRFC5987(cleanName)
+	return fmt.Sprintf(`%s; filename="%s"; filename*=UTF-8''%s`, disposition, asciiFallback, encodedUTF8)
 }
 
 func sanitizeFilename(name string) string {
@@ -183,4 +180,50 @@ func sanitizeFilename(name string) string {
 		return "download"
 	}
 	return out
+}
+
+func asciiFilenameFallback(name string) string {
+	var b strings.Builder
+	b.Grow(len(name))
+	for _, r := range name {
+		if r < 0x20 || r > 0x7e || r == '"' || r == '\\' {
+			b.WriteByte('_')
+			continue
+		}
+		b.WriteByte(byte(r))
+	}
+	out := strings.TrimSpace(b.String())
+	if out == "" || out == "." || out == ".." {
+		return "download"
+	}
+	return out
+}
+
+func encodeRFC5987(name string) string {
+	const upperHex = "0123456789ABCDEF"
+	var b strings.Builder
+	b.Grow(len(name) * 2)
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if isRFC5987AttrChar(c) {
+			b.WriteByte(c)
+			continue
+		}
+		b.WriteByte('%')
+		b.WriteByte(upperHex[c>>4])
+		b.WriteByte(upperHex[c&0x0f])
+	}
+	return b.String()
+}
+
+func isRFC5987AttrChar(c byte) bool {
+	if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
+		return true
+	}
+	switch c {
+	case '!', '#', '$', '&', '+', '-', '.', '^', '_', '`', '|', '~':
+		return true
+	default:
+		return false
+	}
 }

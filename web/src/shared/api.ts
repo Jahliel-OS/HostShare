@@ -48,9 +48,18 @@ async function parseError(resp: Response): Promise<ApiError> {
   );
 }
 
-export function fileContentUrl(id: string, forceDownload = false): string {
+export function fileContentUrl(
+  id: string,
+  mode: boolean | 'download' | 'stream' = false,
+): string {
   const base = `/api/v1/files/${encodeURIComponent(id)}/content`;
-  return forceDownload ? `${base}?download=1` : base;
+  if (mode === true || mode === 'download') {
+    return `${base}?download=1`;
+  }
+  if (mode === 'stream') {
+    return `${base}?intent=stream`;
+  }
+  return base;
 }
 
 export function fileThumbUrl(id: string): string {

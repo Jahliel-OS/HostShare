@@ -33,10 +33,11 @@ type HostControllerConfig struct {
 // HostController manages dynamic Go Offline / Come Online toggling and pluggable Transport switching
 // for the external Client Server while keeping the localhost-only Admin Server isolated.
 type HostController struct {
-	cfg    HostControllerConfig
-	store  *store.Store
-	thumbs *thumbs.Service
-	auth   *auth.Service
+	cfg          HostControllerConfig
+	store        *store.Store
+	thumbs       *thumbs.Service
+	auth         *auth.Service
+	auditDeduper *TransferAuditDeduper
 
 	mu              sync.Mutex
 	domain          string
@@ -90,6 +91,7 @@ func NewHostController(cfg HostControllerConfig, st *store.Store, thumbSvc *thum
 		store:          st,
 		thumbs:         thumbSvc,
 		auth:           cfg.Auth,
+		auditDeduper:   NewTransferAuditDeduper(0, nil),
 		domain:         cfg.Domain,
 		transportCfg:   trCfg,
 		trustedProxies: trusted,
@@ -153,6 +155,7 @@ func (c *HostController) ComeOnline(ctx context.Context) error {
 		WebFS:             c.cfg.WebFS,
 		Limiter:           c.cfg.Limiter,
 		Auth:              c.auth,
+		AuditDeduper:      c.auditDeduper,
 	}, c.store, c.thumbs)
 
 	done := make(chan error, 1)

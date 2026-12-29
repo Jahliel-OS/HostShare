@@ -4,7 +4,6 @@ import (
 	"errors"
 	"net/http"
 	"os"
-	"strings"
 
 	"hostshare/internal/catalog"
 	"hostshare/internal/store"
@@ -55,7 +54,8 @@ func (s *Server) handleFileContent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	forceDownload := isDownloadForced(r)
+	intent, transferID := parseContentIntent(r)
+	forceDownload := intent == intentDownload
 	w.Header().Set("ETag", etag)
 	w.Header().Set("Accept-Ranges", "bytes")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -74,18 +74,34 @@ func (s *Server) handleFileContent(w http.ResponseWriter, r *http.Request) {
 		outW = s.limiter.WrapResponseWriter(w, r.Context())
 	}
 
-	if s.auth != nil && r.Method == http.MethodGet {
+	if s.auth != nil && r.Method == http.MethodGet && !isBrowserProbeRange(r.Header.Get("Range"), stat.Size()) {
 		username := ""
 		sessionID := ""
 		if sess, ok := SessionFromContext(r.Context()); ok {
 			username = sess.Username
 			sessionID = sess.ID
 		}
-		detail := rec.Name
-		if rng := strings.TrimSpace(r.Header.Get("Range")); rng != "" {
-			detail += " (" + rng + ")"
+		clientIP := s.clientIP(r)
+		sessionKey := sessionID
+		if sessionKey == "" {
+			sessionKey = "ip:" + clientIP
 		}
-		s.auth.RecordAudit(r.Context(), "download", username, s.clientIP(r), sessionID, detail)
+		eventType := classifyTransferEvent(intent, rec.MimeType)
+
+		auditW := &auditStatusWriter{
+			ResponseWriter: outW,
+			onStatus: func(code int) {
+				if code != http.StatusOK && code != http.StatusPartialContent {
+					return
+				}
+				if s.auditDeduper.ShouldRecord(sessionKey, rec.ID, eventType, transferID) {
+					s.auth.RecordAudit(r.Context(), eventType, username, clientIP, sessionID, rec.Name)
+				}
+			},
+		}
+		http.ServeContent(auditW, r, rec.Name, stat.ModTime(), f)
+		auditW.finalize()
+		return
 	}
 
 	http.ServeContent(outW, r, rec.Name, stat.ModTime(), f)
@@ -155,9 +171,4 @@ func (s *Server) handleFileThumb(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "public, max-age=86400")
 
 	http.ServeContent(w, r, rec.ID+".jpg", tStat.ModTime(), tf)
-}
-
-func isDownloadForced(r *http.Request) bool {
-	val := strings.TrimSpace(r.URL.Query().Get("download"))
-	return val == "1" || strings.EqualFold(val, "true")
 }

@@ -1,23 +1,28 @@
 import { useState } from 'react';
 import { fileThumbUrl } from '../../shared/api';
 import type { FileItem, WatchedRecord } from '../../shared/types';
+import type { DownloadTask } from '../download/types';
 import { formatBytes, formatDateShort } from '../sorting';
 
 interface FileCardProps {
   file: FileItem;
   watched?: WatchedRecord;
+  downloadTask?: DownloadTask;
   hostOnline: boolean;
   onOpen: (file: FileItem) => void;
   onDownload: (file: FileItem) => void;
+  onSaveReady?: (taskId: string) => void;
   onToggleWatched: (file: FileItem) => void;
 }
 
 export function FileCard({
   file,
   watched,
+  downloadTask,
   hostOnline,
   onOpen,
   onDownload,
+  onSaveReady,
   onToggleWatched,
 }: FileCardProps) {
   const [thumbFailed, setThumbFailed] = useState(false);
@@ -78,14 +83,58 @@ export function FileCard({
           >
             {isWatched ? 'Unmark' : 'Watched'}
           </button>
-          <button
-            type="button"
-            className="hs-btn hs-btn-secondary hs-btn-sm"
-            disabled={!hostOnline}
-            onClick={() => onDownload(file)}
-          >
-            Download
-          </button>
+          {(() => {
+            const pct =
+              downloadTask && downloadTask.totalBytes > 0
+                ? Math.min(100, Math.round((downloadTask.bytesReceived / downloadTask.totalBytes) * 100))
+                : 0;
+            if (downloadTask?.status === 'starting') {
+              return (
+                <button type="button" className="hs-btn hs-btn-secondary hs-btn-sm" disabled>
+                  Preparing...
+                </button>
+              );
+            }
+            if (downloadTask?.status === 'downloading') {
+              return (
+                <button type="button" className="hs-btn hs-btn-secondary hs-btn-sm" disabled>
+                  Downloading {pct}%
+                </button>
+              );
+            }
+            if (
+              downloadTask?.status === 'paused_offline' ||
+              downloadTask?.status === 'paused_auth' ||
+              downloadTask?.status === 'paused_user'
+            ) {
+              return (
+                <button type="button" className="hs-btn hs-btn-secondary hs-btn-sm" disabled>
+                  Paused ({pct}%)
+                </button>
+              );
+            }
+            if (downloadTask?.status === 'ready_to_save' && onSaveReady) {
+              return (
+                <button
+                  type="button"
+                  className="hs-btn hs-btn-primary hs-btn-sm"
+                  onClick={() => onSaveReady(downloadTask.id)}
+                >
+                  Save File
+                </button>
+              );
+            }
+            return (
+              <button
+                type="button"
+                className="hs-btn hs-btn-secondary hs-btn-sm"
+                disabled={!hostOnline}
+                onClick={() => onDownload(file)}
+              >
+                Download
+              </button>
+            );
+          })()}
         </div>
       </div>
     </article>

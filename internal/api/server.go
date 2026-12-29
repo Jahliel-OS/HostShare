@@ -28,6 +28,7 @@ type ServerConfig struct {
 	WebFS             fs.FS
 	Limiter           *TransferLimiter
 	Auth              *auth.Service
+	AuditDeduper      *TransferAuditDeduper
 }
 
 // Server exposes the Option A Control Plane and Data Plane endpoints.
@@ -40,6 +41,7 @@ type Server struct {
 	trustedProxies *tunnel.TrustedProxies
 	forceHTTPS     bool
 	limiter        *TransferLimiter
+	auditDeduper   *TransferAuditDeduper
 	hub            *WSHub
 	handler        http.Handler
 	httpServer     *http.Server
@@ -53,6 +55,10 @@ func NewServer(cfg ServerConfig, st *store.Store, thumbSvc *thumbs.Service) *Ser
 	if limiter == nil {
 		limiter = NewTransferLimiter(0, 0)
 	}
+	deduper := cfg.AuditDeduper
+	if deduper == nil {
+		deduper = NewTransferAuditDeduper(0, nil)
+	}
 	s := &Server{
 		domain:         cfg.Domain,
 		store:          st,
@@ -61,6 +67,7 @@ func NewServer(cfg ServerConfig, st *store.Store, thumbSvc *thumbs.Service) *Ser
 		trustedProxies: cfg.TrustedProxies,
 		forceHTTPS:     cfg.ForceHTTPS,
 		limiter:        limiter,
+		auditDeduper:   deduper,
 		hub:            hub,
 	}
 

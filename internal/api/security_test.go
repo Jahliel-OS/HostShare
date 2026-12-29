@@ -744,3 +744,212 @@ func TestHardeningNonMediaAttachmentsEscapedRequestsRateLimitAndAdminIsolation(t
 		t.Fatalf("expected login_success and download in audit logs, got %+v", auditLogs)
 	}
 }
+
+func TestAuditLogDeduplicationProbesAndStreamVsDownload(t *testing.T) {
+	env := newSecurityTestEnv(t, auth.Config{
+		InitialMode:         auth.ModeOpen,
+		OverrideModeFromCLI: true,
+	}, nil)
+
+	// Add a 20 MiB .mkv file and a 2 MiB .mp4 file to test 20x 1 MiB chunk downloads & video streaming.
+	const chunkSize = 1024 * 1024
+	const totalChunks = 20
+	largeMKV := filepath.Join(env.shareDir, "Urusei Yatsura Ova 06.mkv")
+	f, err := os.Create(largeMKV)
+	if err != nil {
+		t.Fatalf("create large mkv: %v", err)
+	}
+	if err := f.Truncate(totalChunks * chunkSize); err != nil {
+		_ = f.Close()
+		t.Fatalf("truncate large mkv: %v", err)
+	}
+	_ = f.Close()
+
+	streamMP4 := filepath.Join(env.shareDir, "Avengers.Endgame.2019.1080p.BluRay.x264-[YTS.LT].mp4")
+	mp4File, err := os.Create(streamMP4)
+	if err != nil {
+		t.Fatalf("create stream mp4: %v", err)
+	}
+	if err := mp4File.Truncate(2 * chunkSize); err != nil {
+		_ = mp4File.Close()
+		t.Fatalf("truncate stream mp4: %v", err)
+	}
+	_ = mp4File.Close()
+
+	indexer := catalog.NewIndexer(env.store, false)
+	if _, err := indexer.ScanAll(context.Background()); err != nil {
+		t.Fatalf("rescan shared dir: %v", err)
+	}
+
+	client := newJarClient(t)
+	loginResp, err := client.Post(
+		env.hostCtrl.PublicURL()+"/api/v1/auth/login",
+		"application/json",
+		strings.NewReader(`{"username":"shinji"}`),
+	)
+	if err != nil {
+		t.Fatalf("login: %v", err)
+	}
+	_, _ = io.Copy(io.Discard, loginResp.Body)
+	_ = loginResp.Body.Close()
+
+	filesResp, err := client.Get(env.hostCtrl.PublicURL() + "/api/v1/files")
+	if err != nil {
+		t.Fatalf("GET files: %v", err)
+	}
+	var files []FileItemDTO
+	if err := json.NewDecoder(filesResp.Body).Decode(&files); err != nil {
+		_ = filesResp.Body.Close()
+		t.Fatalf("decode files: %v", err)
+	}
+	_ = filesResp.Body.Close()
+
+	byName := make(map[string]FileItemDTO, len(files))
+	for _, it := range files {
+		byName[it.Name] = it
+	}
+	mkv := byName["Urusei Yatsura Ova 06.mkv"]
+	mp4 := byName["Avengers.Endgame.2019.1080p.BluRay.x264-[YTS.LT].mp4"]
+	if mkv.ID == "" || mp4.ID == "" {
+		t.Fatalf("missing indexed test files: mkv=%q mp4=%q", mkv.ID, mp4.ID)
+	}
+
+	mkvURL := env.hostCtrl.PublicURL() + "/api/v1/files/" + mkv.ID + "/content?download=1"
+
+	// 1. Send HEAD + tiny probes (bytes=0-1, bytes=0-1445) + out-of-bounds 416 -> ZERO audit entries.
+	headReq, _ := http.NewRequest(http.MethodHead, mkvURL, nil)
+	if r, err := client.Do(headReq); err != nil {
+		t.Fatalf("HEAD mkv: %v", err)
+	} else {
+		_ = r.Body.Close()
+	}
+	for _, probeRange := range []string{"bytes=0-1", "bytes=0-1445", "bytes=999999999-1000000000"} {
+		req, _ := http.NewRequest(http.MethodGet, mkvURL, nil)
+		req.Header.Set("Range", probeRange)
+		r, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("probe %s: %v", probeRange, err)
+		}
+		_, _ = io.Copy(io.Discard, r.Body)
+		_ = r.Body.Close()
+	}
+
+	// 2. Send 20 sequential 1 MiB Range chunks + interleaved bytes=0-1 probes for the same (session, file).
+	for i := 0; i < totalChunks; i++ {
+		start := int64(i * chunkSize)
+		end := start + chunkSize - 1
+		req, _ := http.NewRequest(http.MethodGet, mkvURL, nil)
+		req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", start, end))
+		req.Header.Set("If-Range", mkv.ETag)
+		r, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("chunk %d: %v", i, err)
+		}
+		_, _ = io.Copy(io.Discard, r.Body)
+		_ = r.Body.Close()
+		if r.StatusCode != http.StatusPartialContent {
+			t.Fatalf("chunk %d status=%d, want 206", i, r.StatusCode)
+		}
+	}
+
+	// 3. Stream MP4 with probes + multiple 64 KiB buffer chunks + open-ended seeks -> 1 STREAM row.
+	mp4StreamURL := env.hostCtrl.PublicURL() + "/api/v1/files/" + mp4.ID + "/content?intent=stream"
+	for _, rng := range []string{
+		"bytes=0-1",
+		"bytes=0-1445",
+		"bytes=0-65535",
+		"bytes=65536-131071",
+		"bytes=131072-196607",
+		"bytes=524288-",
+		"bytes=1048576-",
+	} {
+		req, _ := http.NewRequest(http.MethodGet, mp4StreamURL, nil)
+		req.Header.Set("Range", rng)
+		r, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("stream %s: %v", rng, err)
+		}
+		_, _ = io.Copy(io.Discard, r.Body)
+		_ = r.Body.Close()
+	}
+
+	// 4. Download the SAME MP4 explicitly via ?download=1 in 2 chunks -> 1 DOWNLOAD row distinct from STREAM.
+	mp4DownloadURL := env.hostCtrl.PublicURL() + "/api/v1/files/" + mp4.ID + "/content?download=1"
+	for _, rng := range []string{"bytes=0-1048575", "bytes=1048576-2097151"} {
+		req, _ := http.NewRequest(http.MethodGet, mp4DownloadURL, nil)
+		req.Header.Set("Range", rng)
+		req.Header.Set(HeaderTransferID, "dl-1-mp4")
+		r, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("mp4 download %s: %v", rng, err)
+		}
+		_, _ = io.Copy(io.Discard, r.Body)
+		_ = r.Body.Close()
+	}
+
+	// Inspect Audit Logs on isolated Admin listener.
+	auditResp, err := env.client.Get(env.adminURL + "/admin/api/v1/audit?limit=100")
+	if err != nil {
+		t.Fatalf("GET admin audit: %v", err)
+	}
+	var auditLogs []AuditLogDTO
+	if err := json.NewDecoder(auditResp.Body).Decode(&auditLogs); err != nil {
+		_ = auditResp.Body.Close()
+		t.Fatalf("decode audit logs: %v", err)
+	}
+	_ = auditResp.Body.Close()
+
+	mkvDownloads := 0
+	mp4Streams := 0
+	mp4Downloads := 0
+	for _, entry := range auditLogs {
+		if entry.Username != "shinji" {
+			continue
+		}
+		switch {
+		case entry.EventType == "download" && entry.Detail == mkv.Name:
+			mkvDownloads++
+		case entry.EventType == "stream" && entry.Detail == mp4.Name:
+			mp4Streams++
+		case entry.EventType == "download" && entry.Detail == mp4.Name:
+			mp4Downloads++
+		}
+	}
+	if mkvDownloads != 1 {
+		t.Fatalf("expected exactly 1 download audit row for 20-chunk MKV + probes, got %d (logs=%+v)", mkvDownloads, auditLogs)
+	}
+	if mp4Streams != 1 {
+		t.Fatalf("expected exactly 1 stream audit row for MP4 streaming/seeking, got %d (logs=%+v)", mp4Streams, auditLogs)
+	}
+	if mp4Downloads != 1 {
+		t.Fatalf("expected exactly 1 download audit row for explicit MP4 download, got %d (logs=%+v)", mp4Downloads, auditLogs)
+	}
+}
+
+func TestTransferAuditDeduperSlidingWindowAndTransferID(t *testing.T) {
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	deduper := NewTransferAuditDeduper(5*time.Minute, func() time.Time { return now })
+
+	if !deduper.ShouldRecord("sess-1", "file-a", "download", "tx-1") {
+		t.Fatalf("first chunk should record")
+	}
+	// Sliding window refresh after 4 minutes keeps same transfer collapsed.
+	now = now.Add(4 * time.Minute)
+	if deduper.ShouldRecord("sess-1", "file-a", "download", "tx-1") {
+		t.Fatalf("chunk inside sliding TTL should be deduplicated")
+	}
+	// Another 4 minutes later (8m total, 4m since last chunk): still collapsed!
+	now = now.Add(4 * time.Minute)
+	if deduper.ShouldRecord("sess-1", "file-a", "download", "tx-1") {
+		t.Fatalf("chunk inside refreshed sliding TTL should remain deduplicated")
+	}
+	// Explicit new transfer ID logs a fresh row.
+	if !deduper.ShouldRecord("sess-1", "file-a", "download", "tx-2") {
+		t.Fatalf("new explicit transfer ID should record a new row")
+	}
+	// After TTL expires completely, same transfer/stream logs again.
+	now = now.Add(6 * time.Minute)
+	if !deduper.ShouldRecord("sess-1", "file-a", "download", "tx-2") {
+		t.Fatalf("request after TTL expiry should record again")
+	}
+}

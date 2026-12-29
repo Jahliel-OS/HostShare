@@ -1,23 +1,29 @@
 import { useEffect, useRef, useState } from 'react';
 import { fileContentUrl } from '../../shared/api';
 import type { ConnectionStatus, FileItem, WatchedRecord } from '../../shared/types';
+import type { DownloadTask } from '../download/types';
+import { extractFileExtension, isBrowserPlayableVideo } from '../media';
 import { formatBytes, formatDateShort } from '../sorting';
 
 interface MediaModalProps {
   file: FileItem;
   watched?: WatchedRecord;
+  downloadTask?: DownloadTask;
   connection: ConnectionStatus;
   onClose: () => void;
   onDownload: (file: FileItem) => void;
+  onSaveReady?: (taskId: string) => void;
   onSaveProgress: (file: FileItem, watched: boolean, positionSeconds: number) => void;
 }
 
 export function MediaModal({
   file,
   watched,
+  downloadTask,
   connection,
   onClose,
   onDownload,
+  onSaveReady,
   onSaveProgress,
 }: MediaModalProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -27,9 +33,17 @@ export function MediaModal({
 
   const [streamRev, setStreamRev] = useState(0);
   const [tapToResume, setTapToResume] = useState(false);
+  const [videoPlaybackFailed, setVideoPlaybackFailed] = useState(false);
 
   const isWatched = Boolean(watched?.watched);
   const hostOnline = connection === 'online';
+  const canStreamVideo = isBrowserPlayableVideo(file);
+
+  useEffect(() => {
+    setVideoPlaybackFailed(false);
+    setStreamRev(0);
+    setTapToResume(false);
+  }, [file.id]);
 
   useEffect(() => {
     const onKeyDown = (ev: KeyboardEvent) => {
@@ -43,7 +57,7 @@ export function MediaModal({
 
   // Auto-pause video when Host disconnects; auto-seek & resume via Range on reconnect.
   useEffect(() => {
-    if (file.media_type !== 'video') {
+    if (!canStreamVideo || videoPlaybackFailed) {
       return;
     }
     const video = videoRef.current;
@@ -68,7 +82,7 @@ export function MediaModal({
       pausedByDisconnectRef.current = false;
       setStreamRev((prev) => prev + 1);
     }
-  }, [hostOnline, file, isWatched, onSaveProgress]);
+  }, [hostOnline, file, isWatched, canStreamVideo, videoPlaybackFailed, onSaveProgress]);
 
   const handleVideoLoadedMetadata = () => {
     const video = videoRef.current;
@@ -126,8 +140,9 @@ export function MediaModal({
 
   const streamSrc =
     streamRev > 0
-      ? `${fileContentUrl(file.id)}?rev=${streamRev}`
-      : fileContentUrl(file.id);
+      ? `${fileContentUrl(file.id, 'stream')}&rev=${streamRev}`
+      : fileContentUrl(file.id, 'stream');
+  const extLabel = extractFileExtension(file.name).toUpperCase();
 
   return (
     <div
@@ -162,7 +177,7 @@ export function MediaModal({
         </div>
 
         <div className="hs-media-stage">
-          {file.media_type === 'video' && (
+          {file.media_type === 'video' && canStreamVideo && !videoPlaybackFailed && (
             <div className="hs-video-wrap">
               <video
                 ref={videoRef}
@@ -175,6 +190,11 @@ export function MediaModal({
                 onLoadedMetadata={handleVideoLoadedMetadata}
                 onTimeUpdate={handleTimeUpdate}
                 onEnded={handleVideoEnded}
+                onError={() => {
+                  if (hostOnline) {
+                    setVideoPlaybackFailed(true);
+                  }
+                }}
               />
               {!hostOnline && (
                 <div className="hs-media-overlay" role="status">
@@ -197,9 +217,21 @@ export function MediaModal({
             </div>
           )}
 
+          {file.media_type === 'video' && (!canStreamVideo || videoPlaybackFailed) && (
+            <div className="hs-file-preview-card">
+              <p className="hs-file-preview-label">
+                In-browser video playback is not supported for {extLabel || 'this video container'}.
+              </p>
+              <p className="hs-file-preview-meta">
+                Download <strong>{file.name}</strong> directly to play it in VLC, MPV, or your
+                device&apos;s native media player.
+              </p>
+            </div>
+          )}
+
           {file.media_type === 'image' && (
             <img
-              src={fileContentUrl(file.id)}
+              src={fileContentUrl(file.id, 'stream')}
               alt={file.name}
               className="hs-image-preview"
               onLoad={() => {
@@ -214,7 +246,7 @@ export function MediaModal({
             <div className="hs-file-preview-card">
               <p className="hs-file-preview-label">Direct browser preview is unavailable for this file type.</p>
               <p className="hs-file-preview-meta">
-                Use the resumable download button below to save <strong>{file.name}</strong>.
+                Use the download button below to save <strong>{file.name}</strong>.
               </p>
             </div>
           )}
@@ -228,14 +260,58 @@ export function MediaModal({
           >
             {isWatched ? 'Mark Unwatched' : 'Mark Watched'}
           </button>
-          <button
-            type="button"
-            className="hs-btn hs-btn-primary"
-            disabled={!hostOnline}
-            onClick={() => onDownload(file)}
-          >
-            Download ({formatBytes(file.size_bytes)})
-          </button>
+          {(() => {
+            const pct =
+              downloadTask && downloadTask.totalBytes > 0
+                ? Math.min(100, Math.round((downloadTask.bytesReceived / downloadTask.totalBytes) * 100))
+                : 0;
+            if (downloadTask?.status === 'starting') {
+              return (
+                <button type="button" className="hs-btn hs-btn-primary" disabled>
+                  Preparing Download...
+                </button>
+              );
+            }
+            if (downloadTask?.status === 'downloading') {
+              return (
+                <button type="button" className="hs-btn hs-btn-primary" disabled>
+                  Downloading ({pct}%)...
+                </button>
+              );
+            }
+            if (
+              downloadTask?.status === 'paused_offline' ||
+              downloadTask?.status === 'paused_auth' ||
+              downloadTask?.status === 'paused_user'
+            ) {
+              return (
+                <button type="button" className="hs-btn hs-btn-primary" disabled>
+                  Download Paused ({pct}%)
+                </button>
+              );
+            }
+            if (downloadTask?.status === 'ready_to_save' && onSaveReady) {
+              return (
+                <button
+                  type="button"
+                  className="hs-btn hs-btn-primary"
+                  onClick={() => onSaveReady(downloadTask.id)}
+                >
+                  Save File ({formatBytes(file.size_bytes)})
+                </button>
+              );
+            }
+            return (
+              <button
+                type="button"
+                className="hs-btn hs-btn-primary"
+                disabled={!hostOnline}
+                onClick={() => onDownload(file)}
+              >
+                Download ({formatBytes(file.size_bytes)})
+              </button>
+            );
+          })()}
         </div>
       </div>
     </div>

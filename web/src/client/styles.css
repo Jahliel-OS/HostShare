@@ -685,7 +685,7 @@ textarea {
 .hs-download-tray {
   position: sticky;
   bottom: 0;
-  z-index: 30;
+  z-index: 50;
   background: rgba(15, 22, 36, 0.96);
   backdrop-filter: blur(10px);
   border-top: 1px solid var(--hs-border);

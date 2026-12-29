@@ -3,6 +3,7 @@ import type { FileItem } from '../../shared/types';
 export type DownloadTier = 'fsa' | 'opfs' | 'native';
 
 export type DownloadStatus =
+  | 'starting'
   | 'downloading'
   | 'paused_offline'
   | 'paused_auth'
@@ -11,6 +12,17 @@ export type DownloadStatus =
   | 'completed'
   | 'mutated'
   | 'error';
+
+export function isActiveDownloadStatus(status: DownloadStatus): boolean {
+  return (
+    status === 'starting' ||
+    status === 'downloading' ||
+    status === 'paused_offline' ||
+    status === 'paused_auth' ||
+    status === 'paused_user' ||
+    status === 'ready_to_save'
+  );
+}
 
 export interface DownloadTask {
   id: string;

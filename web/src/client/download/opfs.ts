@@ -7,10 +7,13 @@ interface WorkerResponse {
 }
 
 const QUOTA_HEADROOM_BYTES = 10 * 1024 * 1024; // 10 MiB safety margin
+export const MAX_OPFS_FILE_BYTES = 50 * 1024 * 1024; // 50 MiB cap for opt-in OPFS staging
+export const OPFS_REVOKE_DELAY_MS = 60_000;
 
 export function isOPFSSupported(): boolean {
   return (
     typeof window !== 'undefined' &&
+    window.isSecureContext &&
     typeof Worker !== 'undefined' &&
     typeof navigator !== 'undefined' &&
     typeof navigator.storage?.getDirectory === 'function'
@@ -33,9 +36,11 @@ export async function estimateAvailableQuotaBytes(): Promise<number | null> {
 }
 
 export function hasEnoughOPFSQuota(sizeBytes: number, availableQuotaBytes: number | null): boolean {
+  if (sizeBytes > MAX_OPFS_FILE_BYTES) {
+    return false;
+  }
   if (availableQuotaBytes === null) {
-    // Conservative guard when browser refuses quota estimate.
-    return sizeBytes <= 250 * 1024 * 1024;
+    return true;
   }
   return availableQuotaBytes >= Math.ceil(sizeBytes * 1.15) + QUOTA_HEADROOM_BYTES;
 }
@@ -81,8 +86,22 @@ export async function createOPFSSink(taskId: string, downloadName: string): Prom
 
   let closed = false;
   let cleanedUp = false;
+  let stagedBlobUrl: string | null = null;
+  let cleanupTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const revokeStagedUrl = (): void => {
+    if (stagedBlobUrl !== null) {
+      URL.revokeObjectURL(stagedBlobUrl);
+      stagedBlobUrl = null;
+    }
+  };
 
   const cleanupTemp = async (): Promise<void> => {
+    if (cleanupTimer !== null) {
+      clearTimeout(cleanupTimer);
+      cleanupTimer = null;
+    }
+    revokeStagedUrl();
     if (cleanedUp) {
       return;
     }
@@ -93,29 +112,6 @@ export async function createOPFSSink(taskId: string, downloadName: string): Prom
       // Ignore cleanup errors if worker is already terminating.
     } finally {
       worker.terminate();
-    }
-  };
-
-  const exportFromOPFS = async (): Promise<void> => {
-    const root = await navigator.storage.getDirectory();
-    const handle = await root.getFileHandle(tempFileName);
-    const file = await handle.getFile();
-    const blobUrl = URL.createObjectURL(file);
-    try {
-      const a = document.createElement('a');
-      a.href = blobUrl;
-      a.download = downloadName;
-      a.rel = 'noopener';
-      a.style.display = 'none';
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-    } finally {
-      // Give browser download manager time to open the blob reference before revoking & deleting OPFS copy.
-      setTimeout(() => {
-        URL.revokeObjectURL(blobUrl);
-        void cleanupTemp();
-      }, 5000);
     }
   };
 
@@ -134,11 +130,37 @@ export async function createOPFSSink(taskId: string, downloadName: string): Prom
         closed = true;
         await rpc({ op: 'close' });
       }
-      // Stage as ready_to_save so user-gesture restrictions on Safari/mobile never lose a completed file.
+      // Prepare the Object URL ahead of time so saveToDisk() triggers a.click() synchronously
+      // within the user's tap gesture (never expiring Safari/iOS transient activation).
+      const root = await navigator.storage.getDirectory();
+      const handle = await root.getFileHandle(tempFileName);
+      const file = await handle.getFile();
+      revokeStagedUrl();
+      stagedBlobUrl = URL.createObjectURL(file);
       return false;
     },
     async saveToDisk(): Promise<void> {
-      await exportFromOPFS();
+      if (!stagedBlobUrl) {
+        throw new Error('Staged file is no longer available');
+      }
+      const urlToSave = stagedBlobUrl;
+      const a = document.createElement('a');
+      a.href = urlToSave;
+      a.download = downloadName;
+      a.rel = 'noopener';
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+
+      // Keep the blob URL and OPFS file alive long enough for the OS download manager to finish reading.
+      if (cleanupTimer !== null) {
+        clearTimeout(cleanupTimer);
+      }
+      cleanupTimer = setTimeout(() => {
+        cleanupTimer = null;
+        void cleanupTemp();
+      }, OPFS_REVOKE_DELAY_MS);
     },
     async abort(): Promise<void> {
       closed = true;
