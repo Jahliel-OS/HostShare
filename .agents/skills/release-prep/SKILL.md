@@ -22,18 +22,22 @@ Use this procedure when preparing a new semantic version (`vX.Y.Z`) of HostShare
 - Run `git status --short` and verify there are no uncommitted source edits and no tracked/staged runtime artifacts (`*.db*`, `*.sqlite*`, `.hostshare-cache/`, `.hostshare-tsnet/`, `.env*`, compiled binaries, or secrets).
 
 ### 2. Run Frontend & Go Verification Suites
-Run inside `web/` (on Windows PowerShell with default/restricted ExecutionPolicy, invoke `npm.cmd` instead of `npm` to avoid blocked `npm.ps1`):
-```powershell
-npm.cmd ci
-npm.cmd test
-npm.cmd run build
+Run inside `web/` (use `npm.cmd` on Windows PowerShell if ExecutionPolicy blocks `npm.ps1`):
+```bash
+# macOS / Linux (bash/zsh):
+npm ci && npm test && npm run build
+# Windows PowerShell:
+# npm.cmd ci; npm.cmd test; npm.cmd run build
 ```
 
 Run from repository root:
-```powershell
+```bash
 go vet ./...
 go test -race ./...
-$env:CGO_ENABLED="0"; go build ./...; Remove-Item Env:CGO_ENABLED
+# macOS / Linux (bash/zsh):
+CGO_ENABLED=0 go build ./...
+# Windows PowerShell:
+# $env:CGO_ENABLED="0"; go build ./...; Remove-Item Env:CGO_ENABLED
 ```
 
 ### 3. Update `CHANGELOG.md`
@@ -56,7 +60,15 @@ Confirm `dist/` produces:
 - `checksums.txt` (SHA-256)
 
 If `goreleaser` is unavailable locally, cross-compile all 5 targets into a temp folder:
+```bash
+# macOS / Linux (bash/zsh):
+for t in windows/amd64 darwin/amd64 darwin/arm64 linux/amd64 linux/arm64; do
+  os="${t%/*}"; arch="${t#*/}"; ext=""; [ "$os" = "windows" ] && ext=".exe"
+  CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags "-s -w" -o "/tmp/hostshare-${os}-${arch}${ext}" ./cmd/host || exit 1
+done
+```
 ```powershell
+# Windows PowerShell:
 $targets = @("windows/amd64","darwin/amd64","darwin/arm64","linux/amd64","linux/arm64")
 foreach ($t in $targets) {
   $parts = $t.Split("/")

@@ -22,12 +22,12 @@ Operating contract for AI coding agents and human contributors working on this s
 
 ### Frontend (TypeScript + React + Vite)
 - **Core:** TypeScript (`strict: true`), **React 19+** (`@types/react >= 19.2.10` required for `@ui-sdk/react` and `@ui-sdk/core` compatibility), Vite.
-- **Client UI (`web/src/client/`):** Responsive desktop/mobile file grid, in-browser video/image streaming, client-side sorting (Date, Size, Watched, Random), 1-way file request box, and automatic pause/resume on Host disconnect/reconnect.
-- **Host Admin Panel (`web/src/admin/` — Localhost Only):**
-  - Styled with **Evangelion UI (EVA-UI)** via shadcn registry (`"@eva": "https://www.ff.bio/r/eva-{name}.json"`).
-  - MUST be wrapped strictly inside `<EvaShell theme="original">` with a runtime theme switcher (`original`, `modern`, `mono`) so styles remain scoped to `.eu-shell` and **never leak** into the Client UI.
-  - Adapt `components/evangelion/fonts.ts` for Vite: **zero `next/font` imports**; load Mincho/display/monospace fonts via standard CSS / `index.html` and bind CSS variables (e.g., `--eva-mincho`).
-  - Install EVA-UI components **individually** via shadcn CLI (start with 1–2 lightweight components such as `eva-stat-tile` and `eva-table` to verify typography and layout first).
+- **Evangelion UI (EVA-UI) Shared Shell (`web/src/components/evangelion/`):**
+  - Installed individually via shadcn registry (`"@eva": "https://www.ff.bio/r/eva-{name}.json"`). Adapt `fonts.ts` for Vite with **zero `next/font` imports**; load Mincho/display/monospace/Geist fonts via `index.html` and `admin.html`.
+  - Both Client UI and Host Admin Console wrap their root in `<EvaShell>` with persisted runtime theme switching (`original`, `modern`, `mono`) scoped to `.eu-shell`.
+  - When styling custom controls inside `.eu-shell[data-fui]` (`modern` / `mono`), explicitly size compact buttons/inputs (overriding the 40px `.eu-btn` default) and use `overflow-x: clip` (not `hidden`) to preserve `position: sticky` headers and trays.
+- **Client UI (`web/src/client/` — `index.html`):** Responsive desktop/mobile EVA-UI browser with hierarchical folder navigation (breadcrumbs + URL query sync + cross-folder search), natural alphabetical (A–Z/Z–A) + Date/Size/Watched/Random sorting, unobstructed thumbnails and `<video>`/`<img>` viewer (zero scanlines/filters over media), 1-way file request modal, and automatic pause/resume on Host disconnect/reconnect.
+- **Host Admin Panel (`web/src/admin/` — `admin.html`, Localhost Only):** Strictly isolated on the `127.0.0.1` listener with its own Vite entrypoint and `admin.css`; never share Admin routes, Admin API clients, or `admin.css` with `web/src/client/`.
 
 ## 3. Transport & Packet Design (Option A)
 
@@ -52,7 +52,7 @@ Operating contract for AI coding agents and human contributors working on this s
 - **NAT / Internet Access (`internal/transport`):** Pluggable `Transport` interface supporting `direct` (LAN / port-forward / BYO reverse proxy) and embedded `tsnet` (Private Tailnet P2P + optional Tailscale Funnel HTTPS `*.ts.net`). Do NOT add Cloudflare Tunnel.
 - **Proxy Trust:** Ignore `X-Forwarded-*` headers by default; honor them ONLY when requests originate from explicitly configured trusted proxy CIDRs or an active built-in tunnel adapter.
 - **Strict Admin Isolation:** The Host Admin UI and `/admin/api/v1/*` MUST run strictly on a separate `127.0.0.1` loopback listener, completely isolated from the external client `Transport` listener. Never mount admin routes on external or `tsnet` listeners.
-- **Filesystem Root Jail:** Every shared-folder browse, thumbnail, and file-stream request MUST canonicalize paths (`filepath.Clean` + symlink resolution) and verify containment inside an approved shared root. Reject path traversal and escaping symlinks.
+- **Filesystem Root Jail & Hierarchical Indexing:** Every shared-folder browse, recursive `fsnotify` watch, thumbnail, and file-stream request MUST canonicalize paths (`filepath.Clean` + symlink resolution) and verify containment inside an approved shared root. Store normalized slash-separated `rel_dir` + `root_id`/`root_name` metadata without ever exposing absolute host OS paths to clients, and serve content/thumbnails strictly by opaque UUID.
 - **Identity & Auth Seam:** Client usernames scope watched state and file requests. Host defines a custom domain name with `open`, `static` (Argon2id), or `dynamic` (rotating code that MUST NOT disconnect active sessions or resumable downloads) access modes.
 
 ## 5. Repository Folder Structure
@@ -75,11 +75,11 @@ Operating contract for AI coding agents and human contributors working on this s
 │   └── tunnel/                     # Proxy trust CIDR helpers & legacy TunnelProvider seam
 └── web/
     ├── embed.go                    # //go:embed dist/* bridge for Go single binary
-    ├── index.html                  # App shell + Vite-native EVA-UI font links
+    ├── index.html / admin.html     # Separate Client & Admin Vite shells + EVA-UI font links
     ├── package.json                # React 19+, @types/react >= 19.2.10, Vite, test runner
     ├── components.json             # shadcn config with "@eva" registry
     └── src/
-        ├── client/                 # Public responsive Client UI (isolated from .eu-shell)
+        ├── client/                 # Public responsive EVA-UI Client (isolated from admin/*)
         │   └── download/           # 3-tier download engine (fsa, opfs-worker, native, manager)
         ├── admin/                  # Localhost-only Host Admin UI inside <EvaShell>
         ├── components/evangelion/  # Individually added EVA-UI components + Vite fonts.ts
@@ -98,7 +98,7 @@ Operating contract for AI coding agents and human contributors working on this s
      - Any CGo-requiring Go package for core server/storage/media paths.
      - `eva-all.json`, `eva-post.json` (WebGPU/WGSL), `eva-topo-map` (Three.js), and `eva-flow` (`@xyflow/react`).
      - Next.js-specific packages or `next/font` imports in `web/`.
-4. **Style & State Isolation:** Never import EVA-UI stylesheets or `.eu-shell` wrappers into `web/src/client/`. Keep Client and Admin routes strictly separated.
+4. **Bundle, Media & Route Isolation:** Keep Client (`web/src/client/`, `index.html`) and Admin (`web/src/admin/`, `admin.html`, `admin.css`, `127.0.0.1` listener) routes, APIs, and entry stylesheets strictly separated; never place heavy visual filters/scanlines over thumbnails, `<video>`, or `<img>` viewer content.
 5. **Deterministic Tests:** Backend unit/integration tests use temp dirs and in-memory/temp SQLite DBs (`t.TempDir()`), never touching real user folders or OS startup registries.
 6. **Milestone Discipline:** Implement only the active milestone's scope. Do not introduce speculative features or rewrite completed seams without justification.
 
@@ -107,23 +107,27 @@ Operating contract for AI coding agents and human contributors working on this s
 Run every applicable check from the repository root (or `web/` for frontend scripts) and fix all failures before declaring a milestone done.
 
 ### Backend (Go)
-```powershell
-# Race-detected unit & integration tests (requires CGo-capable toolchain when -race is enabled;
-# also verify pure-Go compilation below)
+```bash
+# Race-detected unit & integration tests (requires CGo-capable toolchain locally)
 go test -race ./...
 
-# Verify strict pure-Go single-binary build (Windows PowerShell)
-$env:CGO_ENABLED="0"; go build ./cmd/host; Remove-Item Env:CGO_ENABLED
+# Verify strict pure-Go single-binary build
+# macOS / Linux (bash/zsh):
+CGO_ENABLED=0 go build ./cmd/host
+# Windows PowerShell:
+# $env:CGO_ENABLED="0"; go build ./cmd/host; Remove-Item Env:CGO_ENABLED
 ```
 
 ### Frontend (TypeScript / React / Vite — run inside `web/`)
-```powershell
-# On Windows PowerShell with default/restricted ExecutionPolicy, invoke npm.cmd instead of npm
-npm.cmd run build
-npm.cmd test
+```bash
+# macOS / Linux (and Git Bash):
+npm run build
+npm test
+# Windows PowerShell with restricted ExecutionPolicy (avoids blocked npm.ps1):
+# npm.cmd run build; npm.cmd test
 ```
 
 ### Interactive Visual & End-to-End Verification
 - Run `/browser` against the live running Host binary to verify:
-  - **Client UI:** Desktop and mobile viewport layouts, file grid thumbnails/fallback cards, client-side sorting (Date, Size, Watched, Random), `<video>` Byte-Range seeking (`?intent=stream`), `.mkv` direct-download modal fallback (zero `<video>` probes), first-click downloads (`?download=1`) with zero duplicate chunk loops, 1-way file request submission, and disconnect/reconnect auto-pause & auto-resume.
-  - **Host Admin UI (isolated `127.0.0.1` listener):** `<EvaShell>` isolation (zero bleed into Client routes), runtime theme switching (`original` / `modern` / `mono`), Vite-loaded typography, keyboard navigation, deduplicated `STREAM` vs `DOWNLOAD` Audit Log rows, and real edge-case Host data (long filenames, 0-byte files, and high-digit transfer stats).
+  - **Client UI:** Desktop (`1280px`) and mobile (`390px`, zero horizontal overflow) EVA-UI layouts, persisted theme switching (`original` / `modern` / `mono`), nested folder breadcrumbs and cross-folder search, natural alphabetical sorting (`Episode 2` < `Episode 10`) plus Date/Size/Watched/Random, unobstructed thumbnails/media modal, `<video>` Byte-Range seeking (`?intent=stream`), `.mkv` direct-download modal fallback (zero `<video>` probes), first-click downloads (`?download=1`) with zero duplicate chunk loops, 1-way file request submission, and disconnect/reconnect auto-pause & auto-resume.
+  - **Host Admin UI (isolated `127.0.0.1` listener):** Strict localhost isolation (no Admin routes/styles in Client), runtime theme switching (`original` / `modern` / `mono`), Vite-loaded typography, keyboard navigation, deduplicated `STREAM` vs `DOWNLOAD` Audit Log rows, and real edge-case Host data (long filenames, 0-byte files, and high-digit transfer stats).

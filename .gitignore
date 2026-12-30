@@ -24,6 +24,8 @@ tailscaled.state
 .env
 .env.*
 !.env.example
+credentials.json
+*credentials*.json
 
 # Frontend dependencies and build output (generated before Go //go:embed)
 node_modules/
@@ -44,6 +46,7 @@ dist/
 *.test
 *.out
 coverage.out
+*.bundle
 
 # OS and editor metadata
 .DS_Store
