@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"strings"
 
 	"hostshare/internal/catalog"
 	"hostshare/internal/store"
@@ -56,11 +57,15 @@ func (s *Server) handleFileContent(w http.ResponseWriter, r *http.Request) {
 
 	intent, transferID := parseContentIntent(r)
 	forceDownload := intent == intentDownload
+	disposition := catalog.SafeContentDisposition(rec.Name, rec.MimeType, forceDownload)
+	if !forceDownload && intent == intentPreview && strings.EqualFold(strings.TrimSpace(rec.MimeType), "application/pdf") {
+		disposition = strings.Replace(disposition, "attachment;", "inline;", 1)
+	}
 	w.Header().Set("ETag", etag)
 	w.Header().Set("Accept-Ranges", "bytes")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Type", rec.MimeType)
-	w.Header().Set("Content-Disposition", catalog.SafeContentDisposition(rec.Name, rec.MimeType, forceDownload))
+	w.Header().Set("Content-Disposition", disposition)
 	w.Header().Set("Cache-Control", "no-cache")
 
 	outW := w

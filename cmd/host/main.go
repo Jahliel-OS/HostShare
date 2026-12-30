@@ -21,6 +21,7 @@ import (
 	"hostshare/internal/autostart"
 	"hostshare/internal/catalog"
 	"hostshare/internal/config"
+	"hostshare/internal/media"
 	"hostshare/internal/store"
 	"hostshare/internal/thumbs"
 	"hostshare/internal/transport"
@@ -184,6 +185,21 @@ func run(args []string) error {
 		return fmt.Errorf("init thumbs: %w", err)
 	}
 
+	mediaCacheDir := filepath.Join(filepath.Dir(cfg.ThumbCacheDir), "media")
+	mediaSvc, err := media.NewService(media.Config{
+		CacheDir:   mediaCacheDir,
+		FFmpegPath: cfg.FFmpegPath,
+		Store:      st,
+	})
+	if err != nil {
+		return fmt.Errorf("init media pipeline: %w", err)
+	}
+	defer func() {
+		if closeErr := mediaSvc.Close(); closeErr != nil {
+			log.Printf("host: close media pipeline error: %v", closeErr)
+		}
+	}()
+
 	indexer := catalog.NewIndexer(st, thumbSvc.FFmpegAvailable())
 	stats, err := indexer.RegisterAndScan(runCtx, cfg.ShareDirs)
 	if err != nil {
@@ -222,6 +238,7 @@ func run(args []string) error {
 		WebFS:             webFS,
 		Limiter:           limiter,
 		Auth:              authSvc,
+		Media:             mediaSvc,
 	}, st, thumbSvc)
 
 	watcher, err := catalog.NewWatcher(st, indexer, 250*time.Millisecond, func(ev catalog.CatalogChangeEvent) {

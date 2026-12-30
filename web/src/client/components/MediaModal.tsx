@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
-import { fileContentUrl } from '../../shared/api';
+import { useEffect, useRef } from 'react';
+import { fileContentUrl, filePreviewUrl } from '../../shared/api';
 import type { ConnectionStatus, FileItem, WatchedRecord } from '../../shared/types';
 import type { DownloadTask } from '../download/types';
-import { extractFileExtension, isBrowserPlayableVideo } from '../media';
+import { extractFileExtension, isPdfFile } from '../media';
 import { formatBytes, formatDateShort } from '../sorting';
+import { HlsVideoPlayer } from './HlsVideoPlayer';
 
 interface MediaModalProps {
   file: FileItem;
@@ -28,24 +29,15 @@ export function MediaModal({
   onSaveReady,
   onSaveProgress,
 }: MediaModalProps) {
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const pausedByDisconnectRef = useRef(false);
   const savedTimeRef = useRef<number>(watched?.position_seconds ?? 0);
-  const lastSavedStampRef = useRef<number>(0);
-
-  const [streamRev, setStreamRev] = useState(0);
-  const [tapToResume, setTapToResume] = useState(false);
-  const [videoPlaybackFailed, setVideoPlaybackFailed] = useState(false);
-
   const isWatched = Boolean(watched?.watched);
   const hostOnline = connection === 'online';
-  const canStreamVideo = isBrowserPlayableVideo(file);
+  const extLabel = extractFileExtension(file.name).toUpperCase();
+  const isPdf = isPdfFile(file);
 
   useEffect(() => {
-    setVideoPlaybackFailed(false);
-    setStreamRev(0);
-    setTapToResume(false);
-  }, [file.id]);
+    savedTimeRef.current = watched?.position_seconds ?? 0;
+  }, [file.id, watched?.position_seconds]);
 
   useEffect(() => {
     const onKeyDown = (ev: KeyboardEvent) => {
@@ -56,97 +48,6 @@ export function MediaModal({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onClose]);
-
-  // Auto-pause video when Host disconnects; auto-seek & resume via Range on reconnect.
-  useEffect(() => {
-    if (!canStreamVideo || videoPlaybackFailed) {
-      return;
-    }
-    const video = videoRef.current;
-    if (!video) {
-      return;
-    }
-
-    if (!hostOnline) {
-      if (!video.paused) {
-        pausedByDisconnectRef.current = true;
-      }
-      if (Number.isFinite(video.currentTime) && video.currentTime > 0) {
-        savedTimeRef.current = video.currentTime;
-        onSaveProgress(file, isWatched, video.currentTime);
-      }
-      video.pause();
-      setTapToResume(false);
-      return;
-    }
-
-    if (pausedByDisconnectRef.current) {
-      pausedByDisconnectRef.current = false;
-      setStreamRev((prev) => prev + 1);
-    }
-  }, [hostOnline, file, isWatched, canStreamVideo, videoPlaybackFailed, onSaveProgress]);
-
-  const handleVideoLoadedMetadata = () => {
-    const video = videoRef.current;
-    if (!video) {
-      return;
-    }
-    if (savedTimeRef.current > 0 && savedTimeRef.current < (video.duration || Infinity)) {
-      try {
-        video.currentTime = savedTimeRef.current;
-      } catch {
-        // Ignore seek errors on short/unseekable clips.
-      }
-    }
-    if (streamRev > 0 && hostOnline) {
-      void video.play().catch(() => {
-        setTapToResume(true);
-      });
-    }
-  };
-
-  const handleTimeUpdate = () => {
-    const video = videoRef.current;
-    if (!video || !Number.isFinite(video.currentTime)) {
-      return;
-    }
-    savedTimeRef.current = video.currentTime;
-    const now = Date.now();
-    const nearEnd =
-      Number.isFinite(video.duration) &&
-      video.duration > 0 &&
-      video.currentTime / video.duration >= 0.9;
-    if (nearEnd && !isWatched) {
-      lastSavedStampRef.current = now;
-      onSaveProgress(file, true, video.currentTime);
-      return;
-    }
-    if (now - lastSavedStampRef.current >= 5000) {
-      lastSavedStampRef.current = now;
-      onSaveProgress(file, isWatched, video.currentTime);
-    }
-  };
-
-  const handleVideoEnded = () => {
-    onSaveProgress(file, true, 0);
-  };
-
-  const handleManualResume = () => {
-    const video = videoRef.current;
-    if (!video) {
-      return;
-    }
-    setTapToResume(false);
-    void video.play().catch(() => {
-      setTapToResume(true);
-    });
-  };
-
-  const streamSrc =
-    streamRev > 0
-      ? `${fileContentUrl(file.id, 'stream')}&rev=${streamRev}`
-      : fileContentUrl(file.id, 'stream');
-  const extLabel = extractFileExtension(file.name).toUpperCase();
 
   return (
     <div
@@ -168,7 +69,7 @@ export function MediaModal({
                 媒体再生
               </span>
               <span className="eu-badge" data-variant={file.media_type === 'image' ? 'mint' : undefined}>
-                {file.media_type.toUpperCase()}
+                {isPdf ? 'PDF' : file.media_type.toUpperCase()}
               </span>
             </div>
             <h2 id="hs-media-modal-title" className="hs-modal-title" title={file.name}>
@@ -190,66 +91,19 @@ export function MediaModal({
         </div>
 
         <div className="hs-media-stage">
-          {file.media_type === 'video' && canStreamVideo && !videoPlaybackFailed && (
-            <div className="hs-video-wrap">
-              <video
-                ref={videoRef}
-                key={streamSrc}
-                className="hs-video-player"
-                src={streamSrc}
-                controls
-                playsInline
-                preload="metadata"
-                onLoadedMetadata={handleVideoLoadedMetadata}
-                onTimeUpdate={handleTimeUpdate}
-                onEnded={handleVideoEnded}
-                onError={() => {
-                  if (hostOnline) {
-                    setVideoPlaybackFailed(true);
-                  }
-                }}
-              />
-              {!hostOnline && (
-                <div className="hs-media-status-bar hs-media-status-alert" role="status">
-                  <strong>HOST OFFLINE</strong>
-                  <span>
-                    Playback paused at {Math.floor(savedTimeRef.current)}s. Will resume
-                    automatically on reconnect.
-                  </span>
-                </div>
-              )}
-              {tapToResume && hostOnline && (
-                <div className="hs-media-status-bar">
-                  <span>Host reconnected.</span>
-                  <button
-                    type="button"
-                    className="eu-btn hs-btn-sm"
-                    data-variant="primary"
-                    onClick={handleManualResume}
-                  >
-                    Tap to Resume
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-
-          {file.media_type === 'video' && (!canStreamVideo || videoPlaybackFailed) && (
-            <div className="hs-file-preview-card">
-              <span className="hs-fallback-ext hs-preview-ext">{extLabel || 'VIDEO'}</span>
-              <p className="hs-file-preview-label">
-                In-browser video playback is not supported for {extLabel || 'this video container'}.
-              </p>
-              <p className="hs-file-preview-meta">
-                Download <strong>{file.name}</strong> directly to play it in VLC, MPV, or your
-                device&apos;s native media player.
-              </p>
-            </div>
+          {file.media_type === 'video' && (
+            <HlsVideoPlayer
+              file={file}
+              watched={watched}
+              connection={connection}
+              savedTimeRef={savedTimeRef}
+              onSaveProgress={onSaveProgress}
+            />
           )}
 
           {file.media_type === 'image' && (
             <img
-              src={fileContentUrl(file.id, 'stream')}
+              src={filePreviewUrl(file.id)}
               alt={file.name}
               className="hs-image-preview"
               onLoad={() => {
@@ -260,7 +114,20 @@ export function MediaModal({
             />
           )}
 
-          {file.media_type === 'other' && (
+          {file.media_type === 'other' && isPdf && (
+            <iframe
+              src={fileContentUrl(file.id, 'preview')}
+              title={file.name}
+              className="hs-pdf-preview"
+              onLoad={() => {
+                if (!isWatched) {
+                  onSaveProgress(file, true, 0);
+                }
+              }}
+            />
+          )}
+
+          {file.media_type === 'other' && !isPdf && (
             <div className="hs-file-preview-card">
               <span className="hs-fallback-ext hs-preview-ext">{extLabel || 'FILE'}</span>
               <p className="hs-file-preview-label">

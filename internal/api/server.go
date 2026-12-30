@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"hostshare/internal/auth"
+	"hostshare/internal/media"
 	"hostshare/internal/store"
 	"hostshare/internal/thumbs"
 	"hostshare/internal/tunnel"
@@ -29,6 +30,7 @@ type ServerConfig struct {
 	Limiter           *TransferLimiter
 	Auth              *auth.Service
 	AuditDeduper      *TransferAuditDeduper
+	Media             *media.Service
 }
 
 // Server exposes the Option A Control Plane and Data Plane endpoints.
@@ -37,6 +39,7 @@ type Server struct {
 	domain         string
 	store          *store.Store
 	thumbs         *thumbs.Service
+	media          *media.Service
 	auth           *auth.Service
 	trustedProxies *tunnel.TrustedProxies
 	forceHTTPS     bool
@@ -63,6 +66,7 @@ func NewServer(cfg ServerConfig, st *store.Store, thumbSvc *thumbs.Service) *Ser
 		domain:         cfg.Domain,
 		store:          st,
 		thumbs:         thumbSvc,
+		media:          cfg.Media,
 		auth:           cfg.Auth,
 		trustedProxies: cfg.TrustedProxies,
 		forceHTTPS:     cfg.ForceHTTPS,
@@ -83,6 +87,10 @@ func NewServer(cfg ServerConfig, st *store.Store, thumbSvc *thumbs.Service) *Ser
 	mux.HandleFunc("GET /api/v1/folders", s.requireSession(s.handleListFolders))
 	mux.HandleFunc("GET /api/v1/files/{id}/content", s.requireSession(s.handleFileContent))
 	mux.HandleFunc("GET /api/v1/files/{id}/thumb", s.requireSession(s.handleFileThumb))
+	mux.HandleFunc("GET /api/v1/files/{id}/media-info", s.requireSession(s.handleFileMediaInfo))
+	mux.HandleFunc("GET /api/v1/files/{id}/hls/{quality}/{asset}", s.requireSession(s.handleFileHLS))
+	mux.HandleFunc("GET /api/v1/files/{id}/subtitles/{track}", s.requireSession(s.handleFileSubtitle))
+	mux.HandleFunc("GET /api/v1/files/{id}/preview", s.requireSession(s.handleFilePreview))
 	mux.HandleFunc("POST /api/v1/requests", s.requireSession(s.handleCreateRequest))
 	mux.HandleFunc("GET /api/v1/watched", s.requireSession(s.handleListWatched))
 	mux.HandleFunc("PUT /api/v1/watched/{id}", s.requireSession(s.handleUpsertWatched))

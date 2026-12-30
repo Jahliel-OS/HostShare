@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"hostshare/internal/auth"
+	"hostshare/internal/media"
 	"hostshare/internal/store"
 	"hostshare/internal/thumbs"
 	"hostshare/internal/transport"
@@ -28,6 +29,7 @@ type HostControllerConfig struct {
 	WebFS             fs.FS
 	Limiter           *TransferLimiter
 	Auth              *auth.Service
+	Media             *media.Service
 	OnStateChange     func(online bool)
 }
 
@@ -37,6 +39,7 @@ type HostController struct {
 	cfg          HostControllerConfig
 	store        *store.Store
 	thumbs       *thumbs.Service
+	media        *media.Service
 	auth         *auth.Service
 	auditDeduper *TransferAuditDeduper
 
@@ -91,6 +94,7 @@ func NewHostController(cfg HostControllerConfig, st *store.Store, thumbSvc *thum
 		cfg:            cfg,
 		store:          st,
 		thumbs:         thumbSvc,
+		media:          cfg.Media,
 		auth:           cfg.Auth,
 		auditDeduper:   NewTransferAuditDeduper(0, nil),
 		domain:         cfg.Domain,
@@ -157,6 +161,7 @@ func (c *HostController) ComeOnline(ctx context.Context) error {
 		Limiter:           c.cfg.Limiter,
 		Auth:              c.auth,
 		AuditDeduper:      c.auditDeduper,
+		Media:             c.media,
 	}, c.store, c.thumbs)
 
 	done := make(chan error, 1)

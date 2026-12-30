@@ -28,6 +28,7 @@ const (
 	intentDefault  contentIntent = ""
 	intentDownload contentIntent = "download"
 	intentStream   contentIntent = "stream"
+	intentPreview  contentIntent = "preview"
 )
 
 func parseContentIntent(r *http.Request) (contentIntent, string) {
@@ -45,6 +46,9 @@ func parseContentIntent(r *http.Request) (contentIntent, string) {
 	if strings.EqualFold(intent, "stream") {
 		return intentStream, transferID
 	}
+	if strings.EqualFold(intent, "preview") {
+		return intentPreview, transferID
+	}
 
 	if transferID != "" {
 		return intentDownload, transferID
@@ -55,6 +59,9 @@ func parseContentIntent(r *http.Request) (contentIntent, string) {
 func classifyTransferEvent(intent contentIntent, mimeType string) string {
 	if intent == intentDownload {
 		return "download"
+	}
+	if intent == intentPreview && strings.EqualFold(strings.TrimSpace(mimeType), "application/pdf") {
+		return "stream"
 	}
 	if catalog.IsInlineAllowed(mimeType) {
 		return "stream"

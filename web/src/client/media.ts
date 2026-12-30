@@ -57,3 +57,9 @@ export function isBrowserPlayableVideo(
   }
   return BROWSER_PLAYABLE_VIDEO_MIMES.has(mime) || BROWSER_PLAYABLE_VIDEO_EXTENSIONS.has(ext);
 }
+
+export function isPdfFile(file: Pick<FileItem, 'name' | 'mime_type'>): boolean {
+  const ext = extractFileExtension(file.name);
+  const mime = file.mime_type.trim().toLowerCase();
+  return ext === '.pdf' || mime === 'application/pdf';
+}

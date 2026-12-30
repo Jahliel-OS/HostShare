@@ -121,6 +121,27 @@ ALTER TABLE media_items ADD COLUMN rel_dir TEXT NOT NULL DEFAULT '';
 CREATE INDEX IF NOT EXISTS idx_media_items_root_rel_dir ON media_items(root_id, rel_dir);
 `,
 	},
+	{
+		version: 4,
+		name:    "media_probes_cache",
+		sql: `
+CREATE TABLE IF NOT EXISTS media_probes (
+	file_id          TEXT PRIMARY KEY REFERENCES media_items(id) ON DELETE CASCADE,
+	etag             TEXT NOT NULL,
+	duration_seconds REAL NOT NULL DEFAULT 0,
+	width            INTEGER NOT NULL DEFAULT 0,
+	height           INTEGER NOT NULL DEFAULT 0,
+	video_codec      TEXT NOT NULL DEFAULT '',
+	video_profile    TEXT NOT NULL DEFAULT '',
+	video_level      INTEGER NOT NULL DEFAULT 0,
+	pixel_format     TEXT NOT NULL DEFAULT '',
+	audio_codec      TEXT NOT NULL DEFAULT '',
+	audio_channels   INTEGER NOT NULL DEFAULT 0,
+	subtitles_json   TEXT NOT NULL DEFAULT '[]',
+	updated_at       TEXT NOT NULL
+);
+`,
+	},
 }
 
 // Open initializes the SQLite database in WAL mode and runs explicit migrations.

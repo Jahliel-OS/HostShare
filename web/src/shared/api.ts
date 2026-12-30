@@ -5,6 +5,8 @@ import type {
   FileRequestResponse,
   HostInfo,
   LoginResponse,
+  MediaInfo,
+  QualityPreset,
   WatchedRecord,
 } from './types';
 
@@ -50,7 +52,7 @@ async function parseError(resp: Response): Promise<ApiError> {
 
 export function fileContentUrl(
   id: string,
-  mode: boolean | 'download' | 'stream' = false,
+  mode: boolean | 'download' | 'stream' | 'preview' = false,
 ): string {
   const base = `/api/v1/files/${encodeURIComponent(id)}/content`;
   if (mode === true || mode === 'download') {
@@ -59,11 +61,37 @@ export function fileContentUrl(
   if (mode === 'stream') {
     return `${base}?intent=stream`;
   }
+  if (mode === 'preview') {
+    return `${base}?intent=preview`;
+  }
   return base;
 }
 
 export function fileThumbUrl(id: string): string {
   return `/api/v1/files/${encodeURIComponent(id)}/thumb`;
+}
+
+export function filePreviewUrl(id: string): string {
+  return `/api/v1/files/${encodeURIComponent(id)}/preview`;
+}
+
+export function fileHlsUrl(id: string, quality: QualityPreset): string {
+  return `/api/v1/files/${encodeURIComponent(id)}/hls/${encodeURIComponent(quality)}/index.m3u8`;
+}
+
+export function fileSubtitleUrl(id: string, trackIndex: number): string {
+  return `/api/v1/files/${encodeURIComponent(id)}/subtitles/${trackIndex}.vtt`;
+}
+
+export async function fetchMediaInfo(id: string, signal?: AbortSignal): Promise<MediaInfo> {
+  const resp = await fetch(`/api/v1/files/${encodeURIComponent(id)}/media-info`, {
+    signal,
+    cache: 'no-store',
+  });
+  if (!resp.ok) {
+    throw await parseError(resp);
+  }
+  return (await resp.json()) as MediaInfo;
 }
 
 export async function fetchAuthStatus(signal?: AbortSignal): Promise<AuthStatus> {

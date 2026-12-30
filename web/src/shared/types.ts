@@ -81,3 +81,27 @@ export interface ApiErrorEnvelope {
 }
 
 export type ConnectionStatus = 'connecting' | 'online' | 'offline';
+
+export type PlaybackMode = 'direct' | 'remux' | 'transcode' | 'download';
+
+export type QualityPreset = 'original' | '720p' | '480p';
+
+export interface SubtitleTrack {
+  index: number;
+  stream_index: number;
+  language?: string;
+  title?: string;
+  codec: string;
+}
+
+export interface MediaInfo {
+  mode: PlaybackMode;
+  duration_seconds: number;
+  qualities: QualityPreset[];
+  subtitles: SubtitleTrack[];
+  width?: number;
+  height?: number;
+  video_codec?: string;
+  audio_codec?: string;
+  ffmpeg_available: boolean;
+}
