@@ -24,6 +24,7 @@ type tsnetBackend interface {
 	Listen(network, addr string) (net.Listener, error)
 	ListenFunnel(network, addr string) (net.Listener, error)
 	Status(ctx context.Context) (tsnetSnapshot, error)
+	WarmCert(ctx context.Context, domain string) error
 	Close() error
 }
 
@@ -82,6 +83,15 @@ func (b *realTSNetBackend) Close() error {
 	return b.srv.Close()
 }
 
+func (b *realTSNetBackend) WarmCert(ctx context.Context, domain string) error {
+	lc, err := b.srv.LocalClient()
+	if err != nil {
+		return err
+	}
+	_, _, err = lc.CertPair(ctx, domain)
+	return err
+}
+
 // TSNetTransport exposes the Client listener via an embedded Tailscale node (`tailscale.com/tsnet`)
 // supporting both Private Tailnet P2P streaming and optional Tailscale Funnel public HTTPS access.
 type TSNetTransport struct {
@@ -95,9 +105,10 @@ type TSNetTransport struct {
 	state    string
 	authURL  string
 	dnsName  string
-	ips      []string
-	lastErr  string
-	cancel   context.CancelFunc
+	ips        []string
+	lastErr    string
+	certWarmed bool
+	cancel     context.CancelFunc
 }
 
 // NewTSNetTransport constructs a validated embedded Tailscale transport.
@@ -171,8 +182,11 @@ func (t *TSNetTransport) Start(ctx context.Context) (net.Listener, error) {
 
 	// Perform one immediate status probe within ctx so auth URL or DNS name is captured quickly.
 	probeCtx, probeCancel := context.WithTimeout(ctx, 2*time.Second)
-	t.refreshStatusOnce(probeCtx, backend)
+	snap := t.refreshStatusOnce(probeCtx, backend)
 	probeCancel()
+	if t.cfg.TSNetFunnel && snap.BackendState == "Running" && snap.DNSName != "" {
+		go t.ensureCertWarmed(pollCtx, backend, snap.DNSName)
+	}
 
 	go t.pollStatusLoop(pollCtx, backend)
 	return ln, nil
@@ -250,6 +264,7 @@ func (t *TSNetTransport) Close() error {
 	t.listener = nil
 	t.backend = nil
 	t.running = false
+	t.certWarmed = false
 	t.state = "Stopped"
 	t.mu.Unlock()
 
@@ -283,6 +298,9 @@ func (t *TSNetTransport) pollStatusLoop(ctx context.Context, backend tsnetBacken
 			probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 			snap := t.refreshStatusOnce(probeCtx, backend)
 			cancel()
+			if t.cfg.TSNetFunnel && snap.BackendState == "Running" && snap.DNSName != "" {
+				t.ensureCertWarmed(ctx, backend, snap.DNSName)
+			}
 			if !slowed && snap.BackendState == "Running" && snap.DNSName != "" {
 				ticker.Reset(15 * time.Second)
 				slowed = true
@@ -291,14 +309,43 @@ func (t *TSNetTransport) pollStatusLoop(ctx context.Context, backend tsnetBacken
 	}
 }
 
+func (t *TSNetTransport) ensureCertWarmed(ctx context.Context, backend tsnetBackend, domain string) {
+	t.mu.Lock()
+	already := t.certWarmed
+	t.mu.Unlock()
+	if already || strings.TrimSpace(domain) == "" {
+		return
+	}
+	warmCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	if err := backend.WarmCert(warmCtx, domain); err != nil {
+		t.mu.Lock()
+		t.lastErr = fmt.Sprintf("tls cert warm: %v", err)
+		t.mu.Unlock()
+		return
+	}
+	t.mu.Lock()
+	t.certWarmed = true
+	if strings.HasPrefix(t.lastErr, "tls cert warm:") {
+		t.lastErr = ""
+	}
+	t.mu.Unlock()
+}
+
 func (t *TSNetTransport) refreshStatusOnce(ctx context.Context, backend tsnetBackend) tsnetSnapshot {
 	snap, err := backend.Status(ctx)
 	if err != nil {
+		t.mu.Lock()
+		t.lastErr = err.Error()
+		t.mu.Unlock()
 		return tsnetSnapshot{}
 	}
 	t.mu.Lock()
 	if snap.BackendState != "" {
 		t.state = snap.BackendState
+	}
+	if snap.BackendState == "Running" && !strings.HasPrefix(t.lastErr, "tls cert warm:") {
+		t.lastErr = ""
 	}
 	t.authURL = snap.AuthURL
 	if snap.DNSName != "" {

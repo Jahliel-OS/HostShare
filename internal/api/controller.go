@@ -21,6 +21,7 @@ import (
 type HostControllerConfig struct {
 	ListenAddr        string
 	Domain            string
+	DataDir           string
 	HeartbeatInterval time.Duration
 	TrustedProxies    *tunnel.TrustedProxies
 	TransportConfig   *transport.Config
@@ -245,6 +246,7 @@ func (c *HostController) UpdateTransport(ctx context.Context, nextCfg transport.
 	prevCfg := c.transportCfg
 	prevTrusted := c.trustedProxies
 	wasOnline := c.online
+	srv := c.server
 	if nextCfg.BindAddr != prevCfg.BindAddr {
 		c.boundAddr = ""
 	}
@@ -253,6 +255,12 @@ func (c *HostController) UpdateTransport(ctx context.Context, nextCfg transport.
 	c.mu.Unlock()
 
 	if !wasOnline {
+		return c.TransportStatus(), nil
+	}
+	if !transportRequiresRestart(prevCfg, nextCfg) {
+		if srv != nil {
+			srv.Hub().ConfigureOriginPolicy(trusted, c.PublicURL())
+		}
 		return c.TransportStatus(), nil
 	}
 
@@ -402,4 +410,36 @@ func (c *HostController) DisconnectSession(sessionID string) {
 // Limiter returns the shared Data Plane TransferLimiter.
 func (c *HostController) Limiter() *TransferLimiter {
 	return c.cfg.Limiter
+}
+
+// DataDir returns the resolved persistent HostShare data directory.
+func (c *HostController) DataDir() string {
+	return c.cfg.DataDir
+}
+
+func transportRequiresRestart(prev, next transport.Config) bool {
+	if prev.Mode != next.Mode {
+		return true
+	}
+	if next.Mode == transport.ModeTSNet {
+		return prev.TSNetHostname != next.TSNetHostname ||
+			prev.TSNetStateDir != next.TSNetStateDir ||
+			prev.TSNetFunnel != next.TSNetFunnel ||
+			prev.TSNetAuthKey != next.TSNetAuthKey
+	}
+	return prev.BindAddr != next.BindAddr ||
+		prev.PublicURL != next.PublicURL ||
+		!stringSlicesEqual(prev.TrustedProxies, next.TrustedProxies)
+}
+
+func stringSlicesEqual(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }

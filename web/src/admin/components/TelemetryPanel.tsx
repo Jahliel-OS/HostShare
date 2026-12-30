@@ -124,7 +124,7 @@ export function TelemetryPanel({ telemetry, onSettingsSaved }: TelemetryPanelPro
               {telemetry.bandwidth_limit_bps > 0
                 ? `${formatRateBPS(telemetry.bandwidth_limit_bps)} cap`
                 : 'unlimited upload bandwidth'}
-              .
+              .{telemetry.data_dir ? ` Data dir: ${telemetry.data_dir}` : ''}
             </p>
           </div>
         </div>

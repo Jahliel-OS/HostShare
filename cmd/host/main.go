@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -56,6 +57,7 @@ func run(args []string) error {
 	fs.StringVar(&cfg.ListenAddr, "addr", cfg.ListenAddr, "External client HTTP listen address (host:port)")
 	fs.StringVar(&cfg.AdminListenAddr, "admin-addr", cfg.AdminListenAddr, "Localhost-only Host Admin HTTP listen address (127.0.0.1:port)")
 	fs.StringVar(&cfg.Domain, "domain", cfg.Domain, "Custom Host workspace domain name")
+	fs.StringVar(&cfg.DataDir, "data-dir", cfg.DataDir, "Base directory for persistent HostShare data (or HOSTSHARING_DATA_DIR)")
 	fs.StringVar(&cfg.DBPath, "db", cfg.DBPath, "Path to SQLite metadata database")
 	fs.StringVar(&cfg.ThumbCacheDir, "thumbs-dir", cfg.ThumbCacheDir, "Directory for cached thumbnails")
 	fs.StringVar(&cfg.FFmpegPath, "ffmpeg", cfg.FFmpegPath, "Optional path to ffmpeg binary")
@@ -85,6 +87,22 @@ func run(args []string) error {
 	})
 
 	cfg.ShareDirs = shares
+	if visited["data-dir"] {
+		resolved, err := config.ResolveStoragePaths(cfg.DataDir)
+		if err != nil {
+			return err
+		}
+		cfg.DataDir = resolved.DataDir
+		if !visited["db"] {
+			cfg.DBPath = resolved.DBPath
+		}
+		if !visited["tsnet-dir"] {
+			cfg.TSNetStateDir = resolved.TSNetStateDir
+		}
+		if !visited["thumbs-dir"] {
+			cfg.ThumbCacheDir = resolved.ThumbCacheDir
+		}
+	}
 	if visited["trusted-proxy"] {
 		cfg.TrustedProxies = proxies
 	}
@@ -101,6 +119,26 @@ func run(args []string) error {
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
+
+	exePath, _ := os.Executable()
+	var extraLegacyDirs []string
+	if exePath != "" {
+		extraLegacyDirs = append(extraLegacyDirs, filepath.Dir(exePath))
+	}
+	migrations, err := config.MigrateLegacyState(config.StoragePaths{
+		DataDir:       cfg.DataDir,
+		DBPath:        cfg.DBPath,
+		TSNetStateDir: cfg.TSNetStateDir,
+		ThumbCacheDir: cfg.ThumbCacheDir,
+	}, extraLegacyDirs...)
+	if err != nil {
+		return fmt.Errorf("migrate legacy state: %w", err)
+	}
+	for _, msg := range migrations {
+		log.Printf("host: %s", msg)
+	}
+	log.Printf("host: storage paths data_dir=%q db=%q tsnet_dir=%q thumbs_dir=%q",
+		cfg.DataDir, cfg.DBPath, cfg.TSNetStateDir, cfg.ThumbCacheDir)
 
 	ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
@@ -177,6 +215,7 @@ func run(args []string) error {
 	hostCtrl := api.NewHostController(api.HostControllerConfig{
 		ListenAddr:        cfg.ListenAddr,
 		Domain:            cfg.Domain,
+		DataDir:           cfg.DataDir,
 		HeartbeatInterval: cfg.HeartbeatInterval,
 		TrustedProxies:    trustedProxies,
 		TransportConfig:   &transportCfg,
@@ -208,7 +247,6 @@ func run(args []string) error {
 	}
 	log.Printf("host: client transport %q listening on %s", hostCtrl.Domain(), hostCtrl.PublicURL())
 
-	exePath, _ := os.Executable()
 	autoMgr := autostart.NewOSManager(autostart.AppSpec{
 		AppName:        autostart.DefaultAppName,
 		AppID:          autostart.DefaultAppID,
@@ -402,8 +440,13 @@ func buildAutostartArgs(cfg config.Config) []string {
 	args := []string{
 		"--addr", cfg.ListenAddr,
 		"--admin-addr", cfg.AdminListenAddr,
+	}
+	if cfg.DataDir != "" {
+		args = append(args, "--data-dir", cfg.DataDir)
+	}
+	args = append(args,
 		"--db", cfg.DBPath,
 		"--thumbs-dir", cfg.ThumbCacheDir,
-	}
+	)
 	return args
 }

@@ -15,6 +15,7 @@ export interface TelemetryResponse {
   auth_mode?: 'open' | 'static' | 'dynamic';
   transport_mode?: 'direct' | 'tsnet';
   active_sessions?: number;
+  data_dir?: string;
 }
 
 export interface SharedFolderItem {

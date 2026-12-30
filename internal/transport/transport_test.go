@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestValidateConfig(t *testing.T) {
@@ -139,13 +140,14 @@ func TestDirectTransportLifecycleAndPublicURL(t *testing.T) {
 }
 
 type fakeTSNetBackend struct {
-	mu           sync.Mutex
-	started      bool
-	closed       bool
-	usedFunnel   bool
-	usedPrivate  bool
-	snapshot     tsnetSnapshot
-	listener     net.Listener
+	mu            sync.Mutex
+	started       bool
+	closed        bool
+	usedFunnel    bool
+	usedPrivate   bool
+	snapshot      tsnetSnapshot
+	listener      net.Listener
+	warmedDomains []string
 }
 
 func (f *fakeTSNetBackend) Start() error {
@@ -183,6 +185,13 @@ func (f *fakeTSNetBackend) Status(_ context.Context) (tsnetSnapshot, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.snapshot, nil
+}
+
+func (f *fakeTSNetBackend) WarmCert(_ context.Context, domain string) error {
+	f.mu.Lock()
+	f.warmedDomains = append(f.warmedDomains, domain)
+	f.mu.Unlock()
+	return nil
 }
 
 func (f *fakeTSNetBackend) Close() error {
@@ -268,5 +277,21 @@ func TestTSNetTransportMockedOfflineLifecycleAndFunnel(t *testing.T) {
 	fst := trFunnel.Status()
 	if !funnelBackend.usedFunnel || !fst.IsTLS || fst.PublicURL != "https://nerv-hq.tail12345.ts.net" || fst.Warning == "" {
 		t.Fatalf("unexpected funnel tsnet status: %+v", fst)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		funnelBackend.mu.Lock()
+		warmed := len(funnelBackend.warmedDomains)
+		funnelBackend.mu.Unlock()
+		if warmed > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	funnelBackend.mu.Lock()
+	warmed := append([]string(nil), funnelBackend.warmedDomains...)
+	funnelBackend.mu.Unlock()
+	if len(warmed) != 1 || warmed[0] != "nerv-hq.tail12345.ts.net" {
+		t.Fatalf("expected funnel cert pre-warm for nerv-hq.tail12345.ts.net, got %v", warmed)
 	}
 }

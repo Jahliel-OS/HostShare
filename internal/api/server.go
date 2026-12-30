@@ -100,6 +100,8 @@ func NewServer(cfg ServerConfig, st *store.Store, thumbSvc *thumbs.Service) *Ser
 		Addr:              cfg.ListenAddr,
 		Handler:           s.handler,
 		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		ErrorLog:          newFilteredHTTPErrorLogger(nil),
 	}
 	return s
 }

@@ -104,6 +104,8 @@ func NewAdminServer(
 		Addr:              cfg.ListenAddr,
 		Handler:           a.handler,
 		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		ErrorLog:          newFilteredHTTPErrorLogger(nil),
 	}
 	return a, nil
 }

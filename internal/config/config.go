@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"net"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -13,6 +14,7 @@ type Config struct {
 	ListenAddr           string
 	AdminListenAddr      string
 	Domain               string
+	DataDir              string
 	DBPath               string
 	ThumbCacheDir        string
 	ShareDirs            []string
@@ -39,12 +41,22 @@ type Config struct {
 
 // Default returns sensible low-footprint defaults for the Host.
 func Default() Config {
+	paths, err := ResolveStoragePaths(strings.TrimSpace(os.Getenv(EnvDataDir)))
+	if err != nil {
+		paths = StoragePaths{
+			DataDir:       ".",
+			DBPath:        "hostshare.db",
+			ThumbCacheDir: filepath.Join(".hostshare-cache", "thumbs"),
+			TSNetStateDir: ".hostshare-tsnet",
+		}
+	}
 	return Config{
 		ListenAddr:           "127.0.0.1:8080",
 		AdminListenAddr:      "127.0.0.1:8081",
 		Domain:               "my-host",
-		DBPath:               "hostshare.db",
-		ThumbCacheDir:        filepath.Join(".hostshare-cache", "thumbs"),
+		DataDir:              paths.DataDir,
+		DBPath:               paths.DBPath,
+		ThumbCacheDir:        paths.ThumbCacheDir,
 		ThumbWorkers:         2,
 		BandwidthLimitBPS:    0,
 		MaxConcurrentStreams: 0,
@@ -55,7 +67,7 @@ func Default() Config {
 		AuthMode:             "open",
 		DynamicTTL:           1 * time.Hour,
 		TransportMode:        "direct",
-		TSNetStateDir:        ".hostshare-tsnet",
+		TSNetStateDir:        paths.TSNetStateDir,
 	}
 }
 

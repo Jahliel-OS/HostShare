@@ -40,6 +40,7 @@ type TelemetryDTO struct {
 	AuthMode             string `json:"auth_mode"`
 	TransportMode        string `json:"transport_mode"`
 	ActiveSessions       int    `json:"active_sessions"`
+	DataDir              string `json:"data_dir,omitempty"`
 }
 
 // SharedFolderDTO describes a configured shared root folder.
@@ -124,6 +125,7 @@ func (a *AdminServer) handleTelemetry(w http.ResponseWriter, r *http.Request) {
 		AuthMode:             authMode,
 		TransportMode:        trStatus.Mode,
 		ActiveSessions:       activeSessions,
+		DataDir:              a.host.DataDir(),
 	})
 }
 
