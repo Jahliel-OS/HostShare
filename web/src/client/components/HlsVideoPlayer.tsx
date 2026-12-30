@@ -9,6 +9,7 @@ import type {
   WatchedRecord,
 } from '../../shared/types';
 import { extractFileExtension, isBrowserPlayableVideo } from '../media';
+import { VideoPlayerControls } from './VideoPlayerControls';
 
 interface HlsVideoPlayerProps {
   file: FileItem;
@@ -60,7 +61,6 @@ export function HlsVideoPlayer({
         if (err instanceof DOMException && err.name === 'AbortError') {
           return;
         }
-        // Fall back to extension/MIME check if media-info fails (e.g. offline/test mocks).
         setMediaInfo({
           mode: isBrowserPlayableVideo(file) ? 'direct' : 'download',
           duration_seconds: 0,
@@ -265,100 +265,45 @@ export function HlsVideoPlayer({
           }
         }}
       >
-        {subtitles.map((sub) => (
+        {subtitles.map((sub, idx) => (
           <track
             key={sub.index}
             kind="subtitles"
             src={fileSubtitleUrl(file.id, sub.index)}
             srcLang={sub.language || 'und'}
             label={sub.title || sub.language || `Track ${sub.index + 1}`}
-            default={selectedSubtitle === sub.index}
+            default={selectedSubtitle === idx}
           />
         ))}
       </video>
 
-      <div className="hs-media-controls-bar">
-        <div className="hs-media-controls-group">
-          <span className="eu-badge">{useHls ? (mode === 'remux' && quality === 'original' ? 'HLS REMUX' : 'HLS TRANSCODE') : 'DIRECT PLAY'}</span>
-        </div>
-        <div className="hs-media-controls-group">
-          {qualities.length > 1 && (
-            <label>
-              <span>Quality </span>
-              <select
-                aria-label="Video quality"
-                className="hs-media-select"
-                value={quality}
-                onChange={(ev) => {
-                  const next = ev.target.value as QualityPreset;
-                  const video = videoRef.current;
-                  if (video && Number.isFinite(video.currentTime) && video.currentTime > 0) {
-                    savedTimeRef.current = video.currentTime;
-                  }
-                  setQuality(next);
-                }}
-              >
-                {qualities.map((q) => (
-                  <option key={q} value={q}>
-                    {q === 'original' ? 'Auto / Original' : q}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          {subtitles.length > 0 && (
-            <label>
-              <span>Subtitles </span>
-              <select
-                aria-label="Subtitle track"
-                className="hs-media-select"
-                value={selectedSubtitle === 'off' ? 'off' : String(selectedSubtitle)}
-                onChange={(ev) => {
-                  const val = ev.target.value;
-                  setSelectedSubtitle(val === 'off' ? 'off' : Number.parseInt(val, 10));
-                }}
-              >
-                <option value="off">Off</option>
-                {subtitles.map((sub, idx) => (
-                  <option key={sub.index} value={String(idx)}>
-                    {sub.title || sub.language || `Track ${sub.index + 1}`}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-        </div>
-      </div>
-
-      {!hostOnline && (
-        <div className="hs-media-status-bar hs-media-status-alert" role="status">
-          <strong>HOST OFFLINE</strong>
-          <span>
-            Playback paused at {Math.floor(savedTimeRef.current)}s. Will resume automatically on
-            reconnect.
-          </span>
-        </div>
-      )}
-      {tapToResume && hostOnline && (
-        <div className="hs-media-status-bar">
-          <span>Host reconnected.</span>
-          <button
-            type="button"
-            className="eu-btn hs-btn-sm"
-            data-variant="primary"
-            onClick={() => {
-              const video = videoRef.current;
-              if (!video) {
-                return;
-              }
-              setTapToResume(false);
-              void video.play().catch(() => setTapToResume(true));
-            }}
-          >
-            Tap to Resume
-          </button>
-        </div>
-      )}
+      <VideoPlayerControls
+        useHls={useHls}
+        mode={mode}
+        quality={quality}
+        qualities={qualities}
+        subtitles={subtitles}
+        selectedSubtitle={selectedSubtitle}
+        hostOnline={hostOnline}
+        tapToResume={tapToResume}
+        savedSeconds={savedTimeRef.current}
+        onQualityChange={(next) => {
+          const video = videoRef.current;
+          if (video && Number.isFinite(video.currentTime) && video.currentTime > 0) {
+            savedTimeRef.current = video.currentTime;
+          }
+          setQuality(next);
+        }}
+        onSubtitleChange={setSelectedSubtitle}
+        onTapResume={() => {
+          const video = videoRef.current;
+          if (!video) {
+            return;
+          }
+          setTapToResume(false);
+          void video.play().catch(() => setTapToResume(true));
+        }}
+      />
     </div>
   );
 }

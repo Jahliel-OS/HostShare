@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"hostshare/internal/media/hwaccel"
 )
 
 // Config holds runtime settings for the Host daemon.
@@ -19,6 +21,7 @@ type Config struct {
 	ThumbCacheDir        string
 	ShareDirs            []string
 	FFmpegPath           string
+	TranscodeHWAccel     string
 	ThumbWorkers         int
 	BandwidthLimitBPS    int64
 	MaxConcurrentStreams int
@@ -57,6 +60,7 @@ func Default() Config {
 		DataDir:              paths.DataDir,
 		DBPath:               paths.DBPath,
 		ThumbCacheDir:        paths.ThumbCacheDir,
+		TranscodeHWAccel:     string(hwaccel.ModeAuto),
 		ThumbWorkers:         2,
 		BandwidthLimitBPS:    0,
 		MaxConcurrentStreams: 0,
@@ -111,6 +115,11 @@ func (c *Config) Validate() error {
 	if c.ThumbWorkers <= 0 {
 		c.ThumbWorkers = 2
 	}
+	parsedHWAccel, ok := hwaccel.ParseMode(c.TranscodeHWAccel)
+	if !ok {
+		return fmt.Errorf("config: transcode_hwaccel %q must be auto, cpu, nvenc, qsv, videotoolbox, or vaapi", c.TranscodeHWAccel)
+	}
+	c.TranscodeHWAccel = string(parsedHWAccel)
 	if c.BandwidthLimitBPS < 0 {
 		return fmt.Errorf("config: bandwidth limit must be >= 0")
 	}

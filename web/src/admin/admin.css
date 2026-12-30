@@ -384,8 +384,115 @@ body {
   color: var(--eu-muted);
 }
 
+/* Hardware Transcoding Panel */
+.eu-shell .ha-hw-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.eu-shell .ha-hw-subhead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.eu-shell .ha-encoder-list,
+.eu-shell .ha-active-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.eu-shell .ha-encoder-item,
+.eu-shell .ha-active-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 9px 11px;
+  border: 1px solid var(--eu-border-soft);
+  background: var(--eu-bg);
+}
+
+.eu-shell .ha-encoder-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font: 600 12.5px / 1.3 var(--eva-mono), monospace;
+  color: var(--eu-ink);
+}
+
+.eu-shell .ha-encoder-state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  max-width: 260px;
+}
+
+.eu-shell .ha-encoder-reason {
+  font: 400 10.5px / 1.3 var(--eva-mono), monospace;
+  color: var(--eu-muted);
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 240px;
+}
+
+.eu-shell .ha-select {
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  background: var(--eu-bg);
+  color: var(--eu-ink);
+  font: 500 12.5px / 1.35 var(--eva-mono), monospace;
+}
+
+.eu-shell .ha-select option {
+  background: var(--eu-surface);
+  color: var(--eu-ink);
+}
+
+.eu-shell[data-fui] .ha-btn-sm {
+  height: auto;
+  min-height: 28px;
+  padding: 4px 10px;
+  font-size: 11px;
+}
+
+.eu-shell[data-fui] .ha-select {
+  height: auto;
+  min-height: 34px;
+  padding: 6px 10px;
+  background: var(--fx-card);
+  color: var(--eu-ink);
+  border: 1px solid var(--fx-line-2);
+}
+
+.eu-shell .ha-active-item {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.eu-shell .ha-active-head,
+.eu-shell .ha-active-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font: 600 12.5px / 1.3 var(--eva-mono), monospace;
+}
+
 @media (max-width: 900px) {
-  .eu-shell .ha-panel-grid {
+  .eu-shell .ha-panel-grid,
+  .eu-shell .ha-hw-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }

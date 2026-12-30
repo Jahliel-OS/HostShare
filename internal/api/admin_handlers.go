@@ -41,6 +41,9 @@ type TelemetryDTO struct {
 	TransportMode        string `json:"transport_mode"`
 	ActiveSessions       int    `json:"active_sessions"`
 	DataDir              string `json:"data_dir,omitempty"`
+	TranscodeHWAccel     string `json:"transcode_hwaccel"`
+	ActiveTranscodes     int    `json:"active_transcodes"`
+	ActiveGPUTranscodes  int    `json:"active_gpu_transcodes"`
 }
 
 // SharedFolderDTO describes a configured shared root folder.
@@ -58,6 +61,7 @@ type SettingsDTO struct {
 	BandwidthLimitBPS    int64  `json:"bandwidth_limit_bps"`
 	MaxConcurrentStreams int    `json:"max_concurrent_streams"`
 	AutostartEnabled     bool   `json:"autostart_enabled"`
+	TranscodeHWAccel     string `json:"transcode_hwaccel"`
 }
 
 type addFolderPayload struct {
@@ -78,6 +82,7 @@ type updateSettingsPayload struct {
 	BandwidthLimitBPS    *int64  `json:"bandwidth_limit_bps"`
 	MaxConcurrentStreams *int    `json:"max_concurrent_streams"`
 	AutostartEnabled     *bool   `json:"autostart_enabled"`
+	TranscodeHWAccel     *string `json:"transcode_hwaccel"`
 }
 
 type powerPayload struct {
@@ -110,6 +115,17 @@ func (a *AdminServer) handleTelemetry(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	trStatus := a.host.TransportStatus()
+	tcStatus := a.currentTranscodeStatus(r.Context())
+	activeTranscodes := 0
+	activeGPUTranscodes := 0
+	for _, sess := range tcStatus.ActiveSessions {
+		if sess.Tier == "transcode" {
+			activeTranscodes++
+			if sess.UsingGPU {
+				activeGPUTranscodes++
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, TelemetryDTO{
 		HostOnline:           a.host.IsOnline(),
 		Domain:               a.host.Domain(),
@@ -126,6 +142,9 @@ func (a *AdminServer) handleTelemetry(w http.ResponseWriter, r *http.Request) {
 		TransportMode:        trStatus.Mode,
 		ActiveSessions:       activeSessions,
 		DataDir:              a.host.DataDir(),
+		TranscodeHWAccel:     string(tcStatus.Mode),
+		ActiveTranscodes:     activeTranscodes,
+		ActiveGPUTranscodes:  activeGPUTranscodes,
 	})
 }
 
@@ -349,17 +368,19 @@ func (a *AdminServer) handlePatchRequest(w http.ResponseWriter, r *http.Request)
 	})
 }
 
-func (a *AdminServer) handleGetSettings(w http.ResponseWriter, _ *http.Request) {
+func (a *AdminServer) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 	autostartEnabled, err := a.autostart.IsEnabled()
 	if err != nil {
 		autostartEnabled = false
 	}
 	limiter := a.host.Limiter()
+	tcStatus := a.currentTranscodeStatus(r.Context())
 	writeJSON(w, http.StatusOK, SettingsDTO{
 		Domain:               a.host.Domain(),
 		BandwidthLimitBPS:    limiter.LimitBPS(),
 		MaxConcurrentStreams: limiter.MaxStreams(),
 		AutostartEnabled:     autostartEnabled,
+		TranscodeHWAccel:     string(tcStatus.Mode),
 	})
 }
 
@@ -419,6 +440,23 @@ func (a *AdminServer) handleUpdateSettings(w http.ResponseWriter, r *http.Reques
 	if payload.AutostartEnabled != nil {
 		if err := a.autostart.SetEnabled(*payload.AutostartEnabled); err != nil {
 			writeError(w, http.StatusInternalServerError, "autostart_error", "failed to update OS startup registration")
+			return
+		}
+	}
+
+	if payload.TranscodeHWAccel != nil {
+		_, valid, err := a.applyTranscodeMode(r.Context(), *payload.TranscodeHWAccel)
+		if !valid {
+			writeError(
+				w,
+				http.StatusBadRequest,
+				"invalid_hwaccel_mode",
+				"transcode_hwaccel must be auto, cpu, nvenc, qsv, videotoolbox, or vaapi",
+			)
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "store_error", "failed to persist transcode_hwaccel setting")
 			return
 		}
 	}

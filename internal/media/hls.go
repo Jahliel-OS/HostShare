@@ -1,28 +1,17 @@
 package media
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
+	"log"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"hostshare/internal/store"
-)
-
-const (
-	defaultMaxConcurrent = 2
-	defaultIdleTimeout   = 45 * time.Second
-	defaultSegDuration   = 4 * time.Second
-	hlsStartupTimeout    = 15 * time.Second
 )
 
 var safeSegmentPattern = regexp.MustCompile(`^seg_\d{5}\.ts$`)
@@ -34,159 +23,20 @@ type sessionKey struct {
 }
 
 type hlsSession struct {
-	key        sessionKey
-	dir        string
-	cmd        *exec.Cmd
-	doneCh     chan struct{}
-	lastAccess time.Time
-	exited     bool
-	exitErr    error
-}
-
-// Service manages cached media probing, on-demand HLS sessions, subtitles, and image previews.
-type Service struct {
-	cacheDir      string
-	hlsDir        string
-	previewDir    string
-	subtitleDir   string
-	ffmpegPath    string
-	ffprobePath   string
-	maxConcurrent int
-	idleTimeout   time.Duration
-	segDuration   time.Duration
-	encoder       VideoEncoder
-	store         *store.Store
-
-	mu       sync.Mutex
-	sessions map[sessionKey]*hlsSession
-	closed   bool
-	stopCh   chan struct{}
-	wg       sync.WaitGroup
-}
-
-// NewService creates a media pipeline service rooted under cfg.CacheDir.
-func NewService(cfg Config) (*Service, error) {
-	ffmpegPath := strings.TrimSpace(cfg.FFmpegPath)
-	ffprobePath := strings.TrimSpace(cfg.FFprobePath)
-	if ffmpegPath == "" || ffprobePath == "" {
-		detectedFFmpeg, detectedFFprobe := DetectFFmpeg(ffmpegPath)
-		if ffmpegPath == "" {
-			ffmpegPath = detectedFFmpeg
-		}
-		if ffprobePath == "" {
-			ffprobePath = detectedFFprobe
-		}
-	}
-
-	cacheDir := strings.TrimSpace(cfg.CacheDir)
-	if cacheDir == "" {
-		cacheDir = filepath.Join(os.TempDir(), "hostshare-media")
-	}
-	hlsDir := filepath.Join(cacheDir, "hls")
-	previewDir := filepath.Join(cacheDir, "previews")
-	subtitleDir := filepath.Join(cacheDir, "subtitles")
-	for _, dir := range []string{hlsDir, previewDir, subtitleDir} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return nil, fmt.Errorf("media: create cache dir %q: %w", dir, err)
-		}
-	}
-
-	maxConc := cfg.MaxConcurrentTranscodes
-	if maxConc <= 0 {
-		maxConc = defaultMaxConcurrent
-	}
-	idleTimeout := cfg.SessionIdleTimeout
-	if idleTimeout <= 0 {
-		idleTimeout = defaultIdleTimeout
-	}
-	segDur := cfg.SegmentDuration
-	if segDur <= 0 {
-		segDur = defaultSegDuration
-	}
-	encoder := cfg.Encoder
-	if encoder == nil {
-		encoder = Libx264Encoder{}
-	}
-
-	s := &Service{
-		cacheDir:      cacheDir,
-		hlsDir:        hlsDir,
-		previewDir:    previewDir,
-		subtitleDir:   subtitleDir,
-		ffmpegPath:    ffmpegPath,
-		ffprobePath:   ffprobePath,
-		maxConcurrent: maxConc,
-		idleTimeout:   idleTimeout,
-		segDuration:   segDur,
-		encoder:       encoder,
-		store:         cfg.Store,
-		sessions:      make(map[sessionKey]*hlsSession),
-		stopCh:        make(chan struct{}),
-	}
-
-	s.wg.Add(1)
-	go s.reapLoop()
-	return s, nil
-}
-
-// FFmpegAvailable reports whether ffmpeg is available for transcoding, previews, and subtitles.
-func (s *Service) FFmpegAvailable() bool {
-	return s != nil && s.ffmpegPath != ""
-}
-
-// Close terminates all active HLS FFmpeg processes and cleans up temporary HLS directories.
-func (s *Service) Close() error {
-	if s == nil {
-		return nil
-	}
-	s.mu.Lock()
-	if s.closed {
-		s.mu.Unlock()
-		return nil
-	}
-	s.closed = true
-	close(s.stopCh)
-	active := make([]*hlsSession, 0, len(s.sessions))
-	for k, sess := range s.sessions {
-		active = append(active, sess)
-		delete(s.sessions, k)
-	}
-	s.mu.Unlock()
-
-	s.wg.Wait()
-	for _, sess := range active {
-		terminateSession(sess)
-	}
-	_ = os.RemoveAll(s.hlsDir)
-	return nil
-}
-
-// GetMediaInfo inspects the media item and returns playback tier, qualities, and subtitle tracks.
-func (s *Service) GetMediaInfo(ctx context.Context, rec store.FileRecord, filePath, etag string) (MediaInfo, error) {
-	ffmpegAvail := s != nil && s.ffmpegPath != ""
-	var probe *ProbeResult
-	if s != nil {
-		if p, err := s.ProbeFile(ctx, rec.ID, etag, filePath); err == nil {
-			probe = &p
-		}
-	}
-
-	mode := ClassifyPlaybackMode(rec.Name, rec.MimeType, probe, ffmpegAvail)
-	info := MediaInfo{
-		Mode:            mode,
-		Qualities:       AvailableQualities(mode, ffmpegAvail),
-		Subtitles:       make([]SubtitleTrack, 0),
-		FFmpegAvailable: ffmpegAvail,
-	}
-	if probe != nil {
-		info.DurationSeconds = probe.DurationSeconds
-		info.Width = probe.Width
-		info.Height = probe.Height
-		info.VideoCodec = probe.VideoCodec
-		info.AudioCodec = probe.AudioCodec
-		info.Subtitles = probe.Subtitles
-	}
-	return info, nil
+	key          sessionKey
+	fileName     string
+	tier         string
+	encoder      string
+	usingGPU     bool
+	fallbackFrom string
+	startedAt    time.Time
+	dir          string
+	proc         ProcessHandle
+	doneCh       chan struct{}
+	lastAccess   time.Time
+	exited       bool
+	exitErr      error
+	closing      bool
 }
 
 // ResolveHLSFile ensures an active HLS session for (file, quality) and returns the requested
@@ -217,16 +67,6 @@ func (s *Service) ResolveHLSFile(
 	return target, nil
 }
 
-// ActiveSessionCount returns the number of currently tracked HLS sessions.
-func (s *Service) ActiveSessionCount() int {
-	if s == nil {
-		return 0
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return len(s.sessions)
-}
-
 func (s *Service) ensureHLSSession(
 	ctx context.Context,
 	rec store.FileRecord,
@@ -235,85 +75,118 @@ func (s *Service) ensureHLSSession(
 ) (string, error) {
 	key := sessionKey{fileID: rec.ID, etag: etag, quality: quality}
 
-	s.mu.Lock()
-	if s.closed {
-		s.mu.Unlock()
-		return "", ErrUnavailable
-	}
-	if existing, ok := s.sessions[key]; ok {
-		if !existing.exited || existing.exitErr == nil {
-			existing.lastAccess = time.Now()
-			dir := existing.dir
-			s.mu.Unlock()
-			return dir, nil
-		}
-		delete(s.sessions, key)
-		s.mu.Unlock()
-		terminateSession(existing)
+	for {
 		s.mu.Lock()
-	}
+		if s.closed {
+			s.mu.Unlock()
+			return "", ErrUnavailable
+		}
+		if existing, ok := s.sessions[key]; ok && !existing.closing {
+			if !existing.exited || existing.exitErr == nil {
+				existing.lastAccess = time.Now()
+				dir := existing.dir
+				s.mu.Unlock()
+				return dir, nil
+			}
+			existing.closing = true
+			delete(s.sessions, key)
+			s.mu.Unlock()
+			terminateSession(existing)
+			continue
+		}
 
-	// Reclaim finished or stale sessions if at concurrency limit.
-	if len(s.sessions) >= s.maxConcurrent {
-		var evictKey *sessionKey
-		var evictSess *hlsSession
-		now := time.Now()
-		for k, sess := range s.sessions {
-			if sess.exited || now.Sub(sess.lastAccess) >= s.idleTimeout {
-				kCopy := k
-				evictKey = &kCopy
-				evictSess = sess
-				break
+		// Wait if another request is already starting this exact session key.
+		if waitCh, inFlight := s.starting[key]; inFlight {
+			s.mu.Unlock()
+			select {
+			case <-waitCh:
+				continue
+			case <-ctx.Done():
+				return "", ctx.Err()
 			}
 		}
-		if evictKey != nil {
+
+		if !s.hasCapacityLocked() {
+			evictKey, evictSess := s.findEvictableLocked()
+			if evictKey == nil {
+				s.mu.Unlock()
+				return "", ErrBusy
+			}
+			evictSess.closing = true
 			delete(s.sessions, *evictKey)
 			s.mu.Unlock()
 			terminateSession(evictSess)
-		} else {
-			s.mu.Unlock()
-			return "", ErrBusy
+			continue
 		}
-	} else {
-		s.mu.Unlock()
-	}
 
+		startCh := make(chan struct{})
+		s.starting[key] = startCh
+		s.mu.Unlock()
+
+		dir, err := s.launchHLSSession(ctx, key, rec, filePath, etag, quality)
+
+		s.mu.Lock()
+		delete(s.starting, key)
+		close(startCh)
+		s.mu.Unlock()
+		return dir, err
+	}
+}
+
+func (s *Service) hasCapacityLocked() bool {
+	active := 0
+	for _, sess := range s.sessions {
+		if !sess.closing {
+			active++
+		}
+	}
+	return active+len(s.starting) < s.maxConcurrent
+}
+
+func (s *Service) findEvictableLocked() (*sessionKey, *hlsSession) {
+	now := time.Now()
+	for k, sess := range s.sessions {
+		if sess.closing {
+			continue
+		}
+		if sess.exited || now.Sub(sess.lastAccess) >= s.idleTimeout {
+			kCopy := k
+			return &kCopy, sess
+		}
+	}
+	return nil, nil
+}
+
+func (s *Service) launchHLSSession(
+	ctx context.Context,
+	key sessionKey,
+	rec store.FileRecord,
+	filePath, etag string,
+	quality QualityPreset,
+) (string, error) {
 	probe, err := s.ProbeFile(ctx, rec.ID, etag, filePath)
 	if err != nil {
 		probe = ProbeResult{}
 	}
 
-	sessDir, err := os.MkdirTemp(s.hlsDir, "sess-*")
+	remux := IsRemuxEligible(quality, probe)
+	var encoder VideoEncoder
+	if !remux {
+		encoder = s.resolveTier3Encoder(ctx)
+	}
+
+	sess, stderrTail, err := s.startHLSAttempt(ctx, key, rec, filePath, quality, probe, remux, encoder, "")
+	if err != nil && !remux && encoder != nil && encoder.IsHardware() && ctx.Err() == nil {
+		// Transparent per-stream CPU fallback: failed temp dir & process are already cleaned up.
+		log.Printf(
+			"media: hardware encoder %s failed before segment 0 for %q (%s); falling back to libx264: %v",
+			encoder.Name(), rec.Name, stderrTail, err,
+		)
+		sess, _, err = s.startHLSAttempt(ctx, key, rec, filePath, quality, probe, false, Libx264Encoder{}, encoder.Name())
+	}
 	if err != nil {
-		return "", fmt.Errorf("media: create hls session dir: %w", err)
+		return "", err
 	}
-
-	args := BuildHLSArgs(filePath, sessDir, quality, probe, s.encoder, s.segDuration)
-	cmd := exec.Command(s.ffmpegPath, args...)
-	var stderrBuf bytes.Buffer
-	cmd.Stderr = &stderrBuf
-
-	if err := cmd.Start(); err != nil {
-		_ = os.RemoveAll(sessDir)
-		return "", fmt.Errorf("media: start ffmpeg hls: %w", err)
-	}
-
-	sess := &hlsSession{
-		key:        key,
-		dir:        sessDir,
-		cmd:        cmd,
-		doneCh:     make(chan struct{}),
-		lastAccess: time.Now(),
-	}
-
-	go func() {
-		waitErr := cmd.Wait()
-		s.mu.Lock()
-		sess.exited = true
-		sess.exitErr = waitErr
-		s.mu.Unlock()
-		close(sess.doneCh)
-	}()
 
 	s.mu.Lock()
 	if s.closed {
@@ -323,17 +196,73 @@ func (s *Service) ensureHLSSession(
 	}
 	s.sessions[key] = sess
 	s.mu.Unlock()
+	return sess.dir, nil
+}
 
-	if err := waitForHLSReady(ctx, sess, &stderrBuf); err != nil {
-		s.mu.Lock()
-		if cur, ok := s.sessions[key]; ok && cur == sess {
-			delete(s.sessions, key)
-		}
-		s.mu.Unlock()
-		terminateSession(sess)
-		return "", err
+func (s *Service) startHLSAttempt(
+	ctx context.Context,
+	key sessionKey,
+	rec store.FileRecord,
+	filePath string,
+	quality QualityPreset,
+	probe ProbeResult,
+	remux bool,
+	encoder VideoEncoder,
+	fallbackFrom string,
+) (*hlsSession, string, error) {
+	sessDir, err := os.MkdirTemp(s.hlsDir, "sess-*")
+	if err != nil {
+		return nil, "", fmt.Errorf("media: create hls session dir: %w", err)
 	}
-	return sessDir, nil
+
+	args := BuildHLSArgs(filePath, sessDir, quality, probe, encoder, s.segDuration)
+	stderrBuf := &lockedBuffer{}
+	proc, err := s.launcher.Start(s.ffmpegPath, args, stderrBuf)
+	if err != nil {
+		removeDirWithRetry(sessDir)
+		return nil, stderrBuf.Tail(320), fmt.Errorf("media: start ffmpeg hls: %w", err)
+	}
+
+	tier := "transcode"
+	encName := "libx264"
+	usingGPU := false
+	if remux {
+		tier = "remux"
+		encName = "copy"
+	} else if encoder != nil {
+		encName = encoder.Name()
+		usingGPU = encoder.IsHardware()
+	}
+
+	now := time.Now()
+	sess := &hlsSession{
+		key:          key,
+		fileName:     rec.Name,
+		tier:         tier,
+		encoder:      encName,
+		usingGPU:     usingGPU,
+		fallbackFrom: fallbackFrom,
+		startedAt:    now,
+		dir:          sessDir,
+		proc:         proc,
+		doneCh:       make(chan struct{}),
+		lastAccess:   now,
+	}
+
+	go func() {
+		waitErr := proc.Wait()
+		s.mu.Lock()
+		sess.exited = true
+		sess.exitErr = waitErr
+		s.mu.Unlock()
+		close(sess.doneCh)
+	}()
+
+	if err := s.waitForHLSReady(ctx, sess, stderrBuf); err != nil {
+		terminateSession(sess)
+		return nil, stderrBuf.Tail(320), err
+	}
+	return sess, "", nil
 }
 
 // BuildHLSArgs constructs FFmpeg arguments for Tier 2 remux or Tier 3 transcode HLS output.
@@ -352,26 +281,26 @@ func BuildHLSArgs(
 		segSec = 4
 	}
 
+	remux := IsRemuxEligible(quality, probe)
 	args := []string{
 		"-hide_banner",
 		"-loglevel", "error",
 		"-y",
-		"-i", inputPath,
-		"-map", "0:v:0",
+	}
+	if !remux {
+		if preArgs := encoder.PreInputArgs(); len(preArgs) > 0 {
+			args = append(args, preArgs...)
+		}
 	}
 
+	args = append(args, "-i", inputPath, "-map", "0:v:0")
 	if probe.AudioCodec != "" {
 		args = append(args, "-map", "0:a:0?")
 	} else {
 		args = append(args, "-an")
 	}
 
-	// Tier 2 remux when original quality is requested and video is already browser-safe 8-bit H.264.
-	vCodec := strings.ToLower(strings.TrimSpace(probe.VideoCodec))
-	pixFmt := strings.ToLower(strings.TrimSpace(probe.PixelFormat))
-	isH264Safe := vCodec == "h264" && (pixFmt == "" || pixFmt == "yuv420p" || pixFmt == "yuvj420p")
-
-	if quality == QualityOriginal && isH264Safe {
+	if remux {
 		args = append(args, "-c:v", "copy")
 	} else {
 		args = append(args, encoder.BuildVideoArgs(quality, probe)...)
@@ -398,10 +327,20 @@ func BuildHLSArgs(
 	return args
 }
 
-func waitForHLSReady(ctx context.Context, sess *hlsSession, stderrBuf *bytes.Buffer) error {
+// IsRemuxEligible reports whether an HLS session can copy the video stream untouched (Tier 2).
+func IsRemuxEligible(quality QualityPreset, probe ProbeResult) bool {
+	if quality != QualityOriginal {
+		return false
+	}
+	vCodec := strings.ToLower(strings.TrimSpace(probe.VideoCodec))
+	pixFmt := strings.ToLower(strings.TrimSpace(probe.PixelFormat))
+	return vCodec == "h264" && (pixFmt == "" || pixFmt == "yuv420p" || pixFmt == "yuvj420p")
+}
+
+func (s *Service) waitForHLSReady(ctx context.Context, sess *hlsSession, stderrBuf *lockedBuffer) error {
 	playlistPath := filepath.Join(sess.dir, "index.m3u8")
 	firstSegPath := filepath.Join(sess.dir, "seg_00000.ts")
-	deadline := time.NewTimer(hlsStartupTimeout)
+	deadline := time.NewTimer(s.startupTimeout)
 	defer deadline.Stop()
 	ticker := time.NewTicker(80 * time.Millisecond)
 	defer ticker.Stop()
@@ -423,14 +362,17 @@ func waitForHLSReady(ctx context.Context, sess *hlsSession, stderrBuf *bytes.Buf
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-sess.doneCh:
-			if sess.exitErr == nil {
+			s.mu.Lock()
+			exitErr := sess.exitErr
+			s.mu.Unlock()
+			if exitErr == nil {
 				if _, err := os.Stat(playlistPath); err == nil {
 					return nil
 				}
 			}
-			return fmt.Errorf("media: ffmpeg hls exited early (%s): %w", strings.TrimSpace(stderrBuf.String()), sess.exitErr)
+			return fmt.Errorf("media: ffmpeg hls exited early (%s): %w", stderrBuf.Tail(320), exitErr)
 		case <-deadline.C:
-			return fmt.Errorf("media: timed out waiting for hls playlist")
+			return fmt.Errorf("media: timed out waiting for hls playlist (%s)", stderrBuf.Tail(320))
 		case <-ticker.C:
 		}
 	}
@@ -439,8 +381,11 @@ func waitForHLSReady(ctx context.Context, sess *hlsSession, stderrBuf *bytes.Buf
 func (s *Service) reapLoop() {
 	defer s.wg.Done()
 	interval := s.idleTimeout / 3
-	if interval < time.Second {
-		interval = time.Second
+	if interval < 100*time.Millisecond {
+		interval = 100 * time.Millisecond
+	}
+	if interval > 15*time.Second {
+		interval = 15 * time.Second
 	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -457,19 +402,28 @@ func (s *Service) reapLoop() {
 
 func (s *Service) reapIdleSessions() {
 	now := time.Now()
-	var expired []*hlsSession
+	type expiredEntry struct {
+		key  sessionKey
+		sess *hlsSession
+	}
+	var expired []expiredEntry
 
 	s.mu.Lock()
 	for k, sess := range s.sessions {
-		if now.Sub(sess.lastAccess) >= s.idleTimeout {
-			expired = append(expired, sess)
-			delete(s.sessions, k)
+		if !sess.closing && now.Sub(sess.lastAccess) >= s.idleTimeout {
+			sess.closing = true
+			expired = append(expired, expiredEntry{key: k, sess: sess})
 		}
 	}
 	s.mu.Unlock()
 
-	for _, sess := range expired {
-		terminateSession(sess)
+	for _, entry := range expired {
+		terminateSession(entry.sess)
+		s.mu.Lock()
+		if cur, ok := s.sessions[entry.key]; ok && cur == entry.sess {
+			delete(s.sessions, entry.key)
+		}
+		s.mu.Unlock()
 	}
 }
 
@@ -477,24 +431,13 @@ func terminateSession(sess *hlsSession) {
 	if sess == nil {
 		return
 	}
-	if sess.cmd != nil && sess.cmd.Process != nil {
+	if sess.proc != nil {
 		select {
 		case <-sess.doneCh:
 		default:
-			_ = sess.cmd.Process.Kill()
+			_ = sess.proc.Kill()
 			<-sess.doneCh
 		}
 	}
-	if sess.dir != "" {
-		_ = os.RemoveAll(sess.dir)
-	}
-}
-
-func cacheHash(parts ...string) string {
-	h := sha256.New()
-	for _, p := range parts {
-		_, _ = h.Write([]byte(p))
-		_, _ = h.Write([]byte{0})
-	}
-	return hex.EncodeToString(h.Sum(nil))
+	removeDirWithRetry(sess.dir)
 }

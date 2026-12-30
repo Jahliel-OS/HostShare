@@ -16,6 +16,9 @@ export interface TelemetryResponse {
   transport_mode?: 'direct' | 'tsnet';
   active_sessions?: number;
   data_dir?: string;
+  transcode_hwaccel?: string;
+  active_transcodes?: number;
+  active_gpu_transcodes?: number;
 }
 
 export interface SharedFolderItem {
@@ -31,6 +34,7 @@ export interface SettingsResponse {
   bandwidth_limit_bps: number;
   max_concurrent_streams: number;
   autostart_enabled: boolean;
+  transcode_hwaccel?: string;
 }
 
 export interface UpdateSettingsInput {
@@ -38,6 +42,7 @@ export interface UpdateSettingsInput {
   bandwidth_limit_bps?: number;
   max_concurrent_streams?: number;
   autostart_enabled?: boolean;
+  transcode_hwaccel?: string;
 }
 
 export interface PowerResponse {

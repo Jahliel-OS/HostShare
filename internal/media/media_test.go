@@ -50,6 +50,19 @@ func TestClassifyPlaybackMode(t *testing.T) {
 			want:      media.ModeRemux,
 		},
 		{
+			name:     "H264 AAC MOV is tier 2 remux",
+			fileName: "camera.mov",
+			mimeType: "video/quicktime",
+			probe: &media.ProbeResult{
+				VideoCodec:    "h264",
+				PixelFormat:   "yuv420p",
+				AudioCodec:    "aac",
+				AudioChannels: 2,
+			},
+			hasFFmpeg: true,
+			want:      media.ModeRemux,
+		},
+		{
 			name:     "10-bit H264 MKV is tier 3 transcode",
 			fileName: "anime.mkv",
 			mimeType: "video/x-matroska",

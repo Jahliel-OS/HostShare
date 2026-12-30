@@ -21,7 +21,13 @@ import { KillSwitchDialog } from './components/KillSwitchDialog';
 import { RequestsPanel } from './components/RequestsPanel';
 import { SecurityPanel } from './components/SecurityPanel';
 import { TelemetryPanel } from './components/TelemetryPanel';
+import { TranscodePanel } from './components/TranscodePanel';
 import { TransportPanel } from './components/TransportPanel';
+import {
+  DEFAULT_TRANSCODE_STATUS,
+  fetchTranscodeStatus,
+  type TranscodeStatusResponse,
+} from './transcodeApi';
 import {
   fetchAdminAuth,
   fetchAdminSessions,
@@ -95,6 +101,7 @@ export function AdminApp() {
   const [sessions, setSessions] = useState<AdminSessionItem[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
   const [transport, setTransport] = useState<TransportStatusResponse>(DEFAULT_TRANSPORT);
+  const [transcode, setTranscode] = useState<TranscodeStatusResponse>(DEFAULT_TRANSCODE_STATUS);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [killDialogOpen, setKillDialogOpen] = useState(false);
   const [powerBusy, setPowerBusy] = useState(false);
@@ -110,15 +117,17 @@ export function AdminApp() {
 
   const refreshAll = useCallback(async (signal?: AbortSignal) => {
     try {
-      const [tel, folderList, reqList, authRes, sessList, auditList, trStatus] = await Promise.all([
-        fetchTelemetry(signal),
-        fetchFolders(signal),
-        fetchRequests(signal),
-        fetchAdminAuth(signal),
-        fetchAdminSessions(signal),
-        fetchAuditLogs(100, signal),
-        fetchTransportStatus(signal),
-      ]);
+      const [tel, folderList, reqList, authRes, sessList, auditList, trStatus, tcStatus] =
+        await Promise.all([
+          fetchTelemetry(signal),
+          fetchFolders(signal),
+          fetchRequests(signal),
+          fetchAdminAuth(signal),
+          fetchAdminSessions(signal),
+          fetchAuditLogs(100, signal),
+          fetchTransportStatus(signal),
+          fetchTranscodeStatus(signal),
+        ]);
       setTelemetry(tel);
       setFolders(folderList);
       setRequests(reqList);
@@ -126,6 +135,7 @@ export function AdminApp() {
       setSessions(sessList);
       setAuditLogs(auditList);
       setTransport(trStatus);
+      setTranscode(tcStatus);
       setLoadError(null);
     } catch (err: unknown) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
@@ -137,14 +147,16 @@ export function AdminApp() {
 
   const refreshLive = useCallback(async (signal?: AbortSignal) => {
     try {
-      const [tel, sessList, trStatus] = await Promise.all([
+      const [tel, sessList, trStatus, tcStatus] = await Promise.all([
         fetchTelemetry(signal),
         fetchAdminSessions(signal),
         fetchTransportStatus(signal),
+        fetchTranscodeStatus(signal),
       ]);
       setTelemetry(tel);
       setSessions(sessList);
       setTransport(trStatus);
+      setTranscode(tcStatus);
       setLoadError(null);
     } catch (err: unknown) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
@@ -327,7 +339,10 @@ export function AdminApp() {
           </TabsList>
 
           <TabsPanel value="telemetry" className="eu-tabpanel">
-            <TelemetryPanel telemetry={telemetry} onSettingsSaved={refreshAll} />
+            <div className="ha-stack">
+              <TelemetryPanel telemetry={telemetry} onSettingsSaved={refreshAll} />
+              <TranscodePanel status={transcode} onStatusUpdated={setTranscode} />
+            </div>
           </TabsPanel>
 
           <TabsPanel value="security" className="eu-tabpanel">

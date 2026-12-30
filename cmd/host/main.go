@@ -22,6 +22,7 @@ import (
 	"hostshare/internal/catalog"
 	"hostshare/internal/config"
 	"hostshare/internal/media"
+	"hostshare/internal/media/hwaccel"
 	"hostshare/internal/store"
 	"hostshare/internal/thumbs"
 	"hostshare/internal/transport"
@@ -62,6 +63,7 @@ func run(args []string) error {
 	fs.StringVar(&cfg.DBPath, "db", cfg.DBPath, "Path to SQLite metadata database")
 	fs.StringVar(&cfg.ThumbCacheDir, "thumbs-dir", cfg.ThumbCacheDir, "Directory for cached thumbnails")
 	fs.StringVar(&cfg.FFmpegPath, "ffmpeg", cfg.FFmpegPath, "Optional path to ffmpeg binary")
+	fs.StringVar(&cfg.TranscodeHWAccel, "transcode-hwaccel", cfg.TranscodeHWAccel, "Tier 3 HLS hardware acceleration mode: auto, cpu, nvenc, qsv, videotoolbox, or vaapi")
 	fs.IntVar(&cfg.ThumbWorkers, "thumb-workers", cfg.ThumbWorkers, "Max concurrent thumbnail workers")
 	fs.Float64Var(&maxMBps, "max-mbps", 0, "Global upload bandwidth cap in MB/s (0 = unlimited)")
 	fs.IntVar(&cfg.MaxConcurrentStreams, "max-streams", cfg.MaxConcurrentStreams, "Max concurrent stream/download slots (0 = unlimited)")
@@ -187,9 +189,10 @@ func run(args []string) error {
 
 	mediaCacheDir := filepath.Join(filepath.Dir(cfg.ThumbCacheDir), "media")
 	mediaSvc, err := media.NewService(media.Config{
-		CacheDir:   mediaCacheDir,
-		FFmpegPath: cfg.FFmpegPath,
-		Store:      st,
+		CacheDir:    mediaCacheDir,
+		FFmpegPath:  cfg.FFmpegPath,
+		HWAccelMode: hwaccel.Mode(cfg.TranscodeHWAccel),
+		Store:       st,
 	})
 	if err != nil {
 		return fmt.Errorf("init media pipeline: %w", err)
@@ -296,6 +299,7 @@ func run(args []string) error {
 		ListenAddr:       adminLn.Addr().String(),
 		WebFS:            webFS,
 		Auth:             authSvc,
+		Media:            mediaSvc,
 		OnSettingsChange: syncTray,
 	}, st, indexer, watcher, hostCtrl, autoMgr)
 	if err != nil {
@@ -448,6 +452,13 @@ func applyPersistedSettings(ctx context.Context, st *store.Store, cfg *config.Co
 		if v, ok := saved[api.SettingKeyTransportTSNetFunnel]; ok {
 			if parsed, err := strconv.ParseBool(v); err == nil {
 				cfg.TSNetFunnel = parsed
+			}
+		}
+	}
+	if !visited["transcode-hwaccel"] {
+		if v, ok := saved[api.SettingKeyTranscodeHWAccel]; ok {
+			if parsed, valid := hwaccel.ParseMode(v); valid {
+				cfg.TranscodeHWAccel = string(parsed)
 			}
 		}
 	}

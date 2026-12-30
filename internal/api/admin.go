@@ -14,6 +14,7 @@ import (
 	"hostshare/internal/autostart"
 	"hostshare/internal/catalog"
 	"hostshare/internal/config"
+	"hostshare/internal/media"
 	"hostshare/internal/store"
 )
 
@@ -22,6 +23,7 @@ type AdminServerConfig struct {
 	ListenAddr       string
 	WebFS            fs.FS
 	Auth             *auth.Service
+	Media            *media.Service
 	OnSettingsChange func()
 }
 
@@ -34,6 +36,7 @@ type AdminServer struct {
 	host             *HostController
 	autostart        autostart.Manager
 	auth             *auth.Service
+	media            *media.Service
 	onSettingsChange func()
 
 	handler    http.Handler
@@ -66,6 +69,7 @@ func NewAdminServer(
 		host:             host,
 		autostart:        auto,
 		auth:             cfg.Auth,
+		media:            cfg.Media,
 		onSettingsChange: cfg.OnSettingsChange,
 	}
 
@@ -90,6 +94,9 @@ func NewAdminServer(
 	mux.HandleFunc("GET /admin/api/v1/audit", a.handleListAudit)
 	mux.HandleFunc("GET /admin/api/v1/transport", a.handleGetTransport)
 	mux.HandleFunc("POST /admin/api/v1/transport", a.handleUpdateTransport)
+	mux.HandleFunc("GET /admin/api/v1/transcode", a.handleGetTranscode)
+	mux.HandleFunc("POST /admin/api/v1/transcode", a.handleUpdateTranscode)
+	mux.HandleFunc("POST /admin/api/v1/transcode/probe", a.handleProbeTranscode)
 
 	if cfg.WebFS != nil {
 		mux.Handle("/", newAdminSPAHandler(cfg.WebFS))

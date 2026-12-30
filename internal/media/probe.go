@@ -45,14 +45,12 @@ var browserNativeVideoExts = map[string]bool{
 	".m4v":  true,
 	".webm": true,
 	".ogv":  true,
-	".mov":  true,
 }
 
 var browserNativeVideoMimes = map[string]bool{
-	"video/mp4":       true,
-	"video/webm":      true,
-	"video/ogg":       true,
-	"video/quicktime": true,
+	"video/mp4":  true,
+	"video/webm": true,
+	"video/ogg":  true,
 }
 
 var textSubtitleCodecs = map[string]bool{

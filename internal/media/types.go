@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"hostshare/internal/media/hwaccel"
 	"hostshare/internal/store"
 )
 
@@ -17,6 +18,8 @@ var (
 	ErrUnavailable = errors.New("media: service unavailable")
 	// ErrInvalidQuality indicates an unsupported quality preset was requested.
 	ErrInvalidQuality = errors.New("media: invalid quality preset")
+	// ErrInvalidHWAccel indicates an unsupported transcode_hwaccel mode was requested.
+	ErrInvalidHWAccel = errors.New("media: invalid hardware acceleration mode")
 	// ErrSubtitleNotFound indicates the requested subtitle track index does not exist.
 	ErrSubtitleNotFound = errors.New("media: subtitle track not found")
 	// ErrBusy indicates the maximum concurrent transcode limit has been reached.
@@ -92,6 +95,27 @@ type MediaInfo struct {
 	FFmpegAvailable bool            `json:"ffmpeg_available"`
 }
 
+// ActiveSessionInfo describes a currently running HLS remux or transcode session for Host telemetry.
+type ActiveSessionInfo struct {
+	FileID       string        `json:"file_id"`
+	FileName     string        `json:"file_name"`
+	Quality      QualityPreset `json:"quality"`
+	Tier         string        `json:"tier"`
+	Encoder      string        `json:"encoder"`
+	UsingGPU     bool          `json:"using_gpu"`
+	FallbackFrom string        `json:"fallback_from,omitempty"`
+	StartedAt    string        `json:"started_at"`
+}
+
+// TranscodeStatus summarizes Host hardware acceleration capabilities, preference, and live streams.
+type TranscodeStatus struct {
+	Mode             hwaccel.Mode        `json:"mode"`
+	EffectiveEncoder hwaccel.EncoderID   `json:"effective_encoder"`
+	UsingGPUDefault  bool                `json:"using_gpu_default"`
+	Probe            hwaccel.ProbeReport `json:"probe"`
+	ActiveSessions   []ActiveSessionInfo `json:"active_sessions"`
+}
+
 // Config configures the media probe, HLS transcoder, subtitle, and preview service.
 type Config struct {
 	CacheDir                string
@@ -100,7 +124,13 @@ type Config struct {
 	MaxConcurrentTranscodes int
 	SessionIdleTimeout      time.Duration
 	SegmentDuration         time.Duration
+	StartupTimeout          time.Duration
+	HWAccelMode             hwaccel.Mode
+	VAAPIDevice             string
+	Prober                  *hwaccel.Prober
+	DisableStartupProbe     bool
 	Encoder                 VideoEncoder
+	ProcessLauncher         ProcessLauncher
 	Store                   *store.Store
 }
 

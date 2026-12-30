@@ -25,10 +25,9 @@ const BROWSER_PLAYABLE_VIDEO_MIMES = new Set([
   'video/mp4',
   'video/webm',
   'video/ogg',
-  'video/quicktime',
 ]);
 
-const BROWSER_PLAYABLE_VIDEO_EXTENSIONS = new Set(['.mp4', '.m4v', '.webm', '.ogv', '.mov']);
+const BROWSER_PLAYABLE_VIDEO_EXTENSIONS = new Set(['.mp4', '.m4v', '.webm', '.ogv']);
 
 export function extractFileExtension(name: string): string {
   const dot = name.lastIndexOf('.');
@@ -39,8 +38,8 @@ export function extractFileExtension(name: string): string {
 }
 
 /**
- * Reports whether a video file uses a browser-streamable container (MP4/WebM/OGG/MOV).
- * Containers like MKV/AVI are rejected up front so MediaModal does not mount an unplayable
+ * Reports whether a video file uses a browser-streamable container (MP4/WebM/OGG).
+ * Containers like MKV/AVI/MOV are rejected up front so MediaModal does not mount an unplayable
  * <video> element that fires wasted Range probes against the Host.
  */
 export function isBrowserPlayableVideo(
