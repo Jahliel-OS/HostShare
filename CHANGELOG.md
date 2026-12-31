@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v0.3.0] - 2026-12-30
+
+### Added
+- **3-Tier HLS Media Streaming Pipeline:** Added cached `ffprobe` media inspection (`GET /api/v1/files/{id}/media-info`) persisted in SQLite, zero-CPU Tier 2 HLS remuxing for `.mkv`/`.mov` with browser-safe H.264 video (`-c:v copy` + stereo AAC), data-capped Tier 3 on-demand HLS transcoding with quality presets (`original`, `720p`, `480p`), on-demand WebVTT subtitle extraction (`/api/v1/files/{id}/subtitles/{track}.vtt`), bounded concurrent transcode limits with automatic idle/shutdown cleanup, single-entry `STREAM` audit deduplication, and an `hls.js`-powered client video player with quality and subtitle selectors.
+- **GPU Hardware-Accelerated Transcoding with CPU Fallback:** Added `internal/media/hwaccel` runtime probing (bounded synthetic test encode) supporting NVENC (`h264_nvenc`), Intel Quick Sync (`h264_qsv`), Apple VideoToolbox (`h264_videotoolbox`), and Linux VAAPI (`h264_vaapi`) for Tier 3 HLS transcodes, with transparent per-stream fallback to CPU `libx264` on early encoder failure, persisted `transcode_hwaccel` Host preference in SQLite, loopback Admin API endpoints, and a Hardware Acceleration panel in the EVA-UI Host Admin Console.
+- **Low-Data Image & Inline PDF Previews:** Added `GET /api/v1/files/{id}/preview` to convert non-native (`.heic`, `.tiff`, `.bmp`, `.tga`) or oversized images once into cached WebP previews (`max_width=1920`) while keeping `?download=1` untouched, plus inline `.pdf` preview support (`?intent=preview`) inside the client viewer modal.
+
+### Fixed
+- **Persistent Host Data Directory & `tsnet` Reliability:** Stored SQLite databases, `tsnet` state, and media caches in a persistent OS-standard user data directory across updates, added `tsnet` TLS certificate pre-warming at startup, and filtered noisy external TLS scanner handshake errors from Host logs.
+
 ## [v0.2.0] - 2026-12-29
 
 ### Added
